@@ -93,6 +93,17 @@ def accepts_name(value):
         return False
 
 
+def json_equal(left, right):
+    """Compare JSON values structurally, keeping booleans distinct from numbers."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(json_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 class ConfigService:
     """参数驱动的配置服务。
 
@@ -337,7 +348,7 @@ class ConfigService:
         Raises:
             ApiError: 不支持的语言代码时抛出 INVALID_PARAMS。
         """
-        if language not in {'zh-CN', 'en-US', 'ja-JP', 'zh-TW'}:
+        if language not in {'zh-CN', 'en-US', 'ja-JP', 'zh-TW', 'zh-CN-neko'}:
             raise ApiError('INVALID_PARAMS', '不支持的界面语言')
         translations = self.translations if language == 'zh-CN' else self.read_json(
             self.root / 'module/config/i18n' / f'{language}.json')
@@ -686,6 +697,17 @@ class ConfigService:
             data, current = self.read(name)
             if require_revision and revision != current:
                 raise ApiError('CONFLICT', '配置已变化，请重新读取 revision 后再提交')
+            # 期望值对照写入前的同一份快照。字段写入仍走 _apply_changes，保住商店高级模式。
+            seen = set()
+            for change in changes:
+                task, group, arg = self.validate(change.path, change.value)
+                if change.path in seen:
+                    raise ApiError('INVALID_PARAMS', '同一次保存不能重复修改同一个参数')
+                seen.add(change.path)
+                if 'expected' in getattr(change, 'model_fields_set', ()):
+                    fields = data.get(task, {}).get(group, {})
+                    if arg not in fields or not json_equal(fields[arg], change.expected):
+                        raise ApiError('CONFLICT', '配置已变化，请重新载入后再提交')
             self._apply_changes(data, changes)
             if dry_run:
                 return {'instance': name, 'revision': current, 'values': data,
