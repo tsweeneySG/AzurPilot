@@ -148,6 +148,18 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
         self._auto_search_off_frame = None
         for _ in self.loop():
 
+            # 通关总奖励盖住选关。出击循环认不出它，会干等到重启。
+            if self.is_in_auto_search_menu():
+                logger.info('[自动搜索] 总奖励已出现，结束本次战斗')
+                raise CampaignEnd
+            # 通关后游戏直接回到选关。这里再等出击键，会干等到重启。
+            if self.is_in_stage_page():
+                if self._auto_search_in_stage_timer.reached():
+                    logger.info('[自动搜索] 已经回到选关，不再等出击')
+                    raise CampaignEnd
+            else:
+                self._auto_search_in_stage_timer.reset()
+
             if (self.__dict__.get('_multiple_sorties_requested', 0)
                     and self.multiple_sorties_result_appear()):
                 raise CampaignEnd
@@ -380,6 +392,8 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
         self.device.screenshot_interval_set('combat')
         for _ in self.loop():
 
+            if self.handle_popup_confirm('COMBAT_LOADING'):
+                continue
             if self.handle_combat_automation_confirm():
                 continue
             if self.handle_story_skip():
@@ -406,6 +420,10 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
             pause = self.is_combat_executing()
             if pause:
                 logger.attr('战斗UI', pause)
+                break
+            # 战斗在这次等待里已经打完。结算页没有暂停键，底部「点击继续」又在闪，
+            # 加载循环会一直等到重启。后面的战斗执行会收下这个评价。
+            if self.combat_result_observe():
                 break
 
         logger.info('[自动搜索-战斗] 战斗执行')
@@ -544,6 +562,11 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
 
             if self.handle_combat_defeat():
                 continue
+            # 总奖励的继续键在退役判断之前处理。否则提示误点会把流程带进出击等待。
+            if not self._withdraw and (self.is_in_auto_search_menu() or self._handle_auto_search_menu_missing()):
+                if not self.combat_result.defeated:
+                    self._defeat_count = 0
+                raise CampaignEnd
             if self.handle_retirement():
                 self.map_offensive_auto_search()
                 self._auto_search_status_confirm = False

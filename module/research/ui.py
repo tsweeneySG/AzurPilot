@@ -79,18 +79,37 @@ class ResearchUI(UI):
         """
         self.wait_until_stable(STABLE_CHECKER_CENTER)
 
-    def queue_enter(self, skip_first_screenshot=True):
+    def dismiss_research_item_popup(self):
+        """关掉挡住科研页的获得道具弹窗。
+
+        桥接领取刚完成的科研时会先弹出 Item Found。标题被压暗后，
+        队列入口不再可点，干等会把游戏重启。
+
+        Returns:
+            bool: 本帧是否点掉了弹窗。
+        """
+        if self.get_items() is None:
+            return False
+        logger.info('[科研-队列] 道具弹窗挡住页面，先关掉')
+        self.device.click(GET_ITEMS_RESEARCH_SAVE)
+        return True
+
+    def queue_enter(self, skip_first_screenshot=False):
         """进入科研队列界面。
 
+        先看当前画面。领取弹窗可能刚被桥接打开，沿用进页面前的截图
+        会点在弹窗外侧，然后一直等不到队列。
+
         Args:
-            skip_first_screenshot (bool): 是否跳过首次截图。默认为 True。
+            skip_first_screenshot (bool): 是否跳过首次截图。默认为 False。
 
         Pages:
             in: is_in_research
             out: is_in_queue
         """
         self.ui_click(RESEARCH_GOTO_QUEUE, check_button=self.is_in_queue, appear_button=self.is_in_research,
-                      retry_wait=1, skip_first_screenshot=skip_first_screenshot)
+                      additional=self.dismiss_research_item_popup, confirm_wait=0, retry_wait=1,
+                      skip_first_screenshot=skip_first_screenshot)
 
     def queue_quit(self):
         """退出科研队列界面，返回科研主界面。

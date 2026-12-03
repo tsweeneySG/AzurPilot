@@ -1,6 +1,7 @@
 import unittest
 
-from module.ui.page import page_campaign, page_campaign_menu, page_main, page_main_white, page_raid
+from module.ui.page import (page_campaign, page_campaign_menu, page_coalition,
+                            page_coalition_veritas, page_main, page_main_white, page_raid)
 from module.ui.ui import UI
 
 
@@ -56,6 +57,14 @@ class TestUiGotoStaleFrame(unittest.TestCase):
     def test_main_theme_not_blocked_by_bridge(self):
         ui = self._ui()
         self.assertFalse(ui._ui_goto_blocked_by_bridge(page_main, page_main_white))
+
+    def test_veritas_not_blocked_when_bridge_says_coalition(self):
+        """BOSSRUSH_MAIN 只映射 page_coalition。像素已是 Veritas 时不要空等。"""
+        ui = self._ui()
+        self.assertFalse(ui._ui_goto_blocked_by_bridge(
+            page_coalition_veritas, page_coalition))
+        self.assertFalse(ui._ui_goto_wait_on_stale_bridge(
+            page_coalition_veritas, page_coalition))
 
     def test_bridge_block_is_wait_not_source_block(self):
         """源页 chrome 已消失、仅心跳滞后时应走 bridge 分支（ui_goto 会 continue 等待）。"""

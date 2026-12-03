@@ -4,6 +4,7 @@
 提供战略搜索面板的进入、标签页切换（已净化/未净化）、
 搜索选项勾选、确认弹窗处理以及滚动条控制等操作。
 """
+from module.base.timer import Timer
 from module.base.utils import get_color
 from module.logger import logger
 from module.os_handler.assets import *
@@ -11,6 +12,15 @@ from module.os_handler.map_event import MapEventHandler
 from module.ui.scroll import Scroll
 
 STRATEGIC_SEARCH_SCROLL = Scroll(STRATEGIC_SEARCH_SCROLL_AREA, color=(247, 211, 66), name='STRATEGIC_SEARCH_SCROLL')
+
+# EN 文案变长后勾选框相对模板偏右下。原框只盖住勾的一角，
+# 绿色像素过不了 30，循环既不点击也不退出，截图不动直到 GameStuck。
+# 颜色统计向右、向下放宽；点击按实测位移落到勾选框上。
+_EN_OPTION_SEARCH_PAD = (4, 2, 16, 8)  # 左、上、右、下
+_EN_OPTION_CLICK_SHIFT = {
+    'STRATEGIC_SEARCH_ZONEMODE_REPEAT': (7, 4),
+    'STRATEGIC_SEARCH_MERCHANT_STOP': (0, 4),
+}
 
 
 class StrategicSearchHandler(MapEventHandler):
@@ -65,7 +75,32 @@ class StrategicSearchHandler(MapEventHandler):
         Returns:
             bool: 按钮被选中返回 True。
         """
-        return self.image_color_count(button.button, color=(156, 255, 82), count=30)
+        return self.image_color_count(
+            self._strategy_option_search_area(button), color=(156, 255, 82), count=30)
+
+    def _strategy_option_search_area(self, button):
+        """勾选框颜色统计区域。EN 在模板框外再包一圈，盖住偏出的勾。"""
+        area = button.button
+        if getattr(self.config, 'SERVER', None) != 'en':
+            return area
+        left, up, right, down = _EN_OPTION_SEARCH_PAD
+        return area[0] - left, area[1] - up, area[2] + right, area[3] + down
+
+    def _strategy_option_click(self, button):
+        """EN 勾选框的实际点击位置。其他服沿用模板框。"""
+        if getattr(self.config, 'SERVER', None) != 'en':
+            return button
+        shift = _EN_OPTION_CLICK_SHIFT.get(button.name)
+        if not shift:
+            return button
+        return button.move(shift)
+
+    def _strategy_option_unrecognized(self, missed, name):
+        """选项状态对不上时计时，超时则放弃，避免空转到卡死重启。"""
+        if not missed.reached():
+            return False
+        logger.warning(f'[大世界-策略] 无法识别选项 {name}，放弃本次设置')
+        return True
 
     def strategic_search_set_option(self):
         """
@@ -83,6 +118,7 @@ class StrategicSearchHandler(MapEventHandler):
             if not self._strategy_search_scroll_appear():
                 return False
 
+        missed = Timer(5, count=8).start()
         for _ in self.loop():
             if is_jp:
                 if not self.appear(STRATEGIC_SEARCH_MERCHANT_CHECK, offset=(20, 100)):
@@ -98,18 +134,26 @@ class StrategicSearchHandler(MapEventHandler):
                 break
             if self._strategy_option_selected(STRATEGIC_SEARCH_ZONEMODE_RANDOM):
                 logger.attr('区域模式', '随机')
-                self.device.click(STRATEGIC_SEARCH_ZONEMODE_REPEAT)
+                self.device.click(self._strategy_option_click(STRATEGIC_SEARCH_ZONEMODE_REPEAT))
+                missed.reset()
                 continue
             if self._strategy_option_selected(STRATEGIC_SEARCH_MERCHANT_CONTINUE):
                 logger.attr('遭遇商人', '继续')
-                self.device.click(STRATEGIC_SEARCH_MERCHANT_STOP)
+                self.device.click(self._strategy_option_click(STRATEGIC_SEARCH_MERCHANT_STOP))
+                missed.reset()
                 continue
+            if self._strategy_option_unrecognized(missed, '区域模式'):
+                return False
+        else:
+            logger.warning('[大世界-策略] 无法识别选项 区域模式，放弃本次设置')
+            return False
 
         STRATEGIC_SEARCH_SCROLL.drag_threshold = 0.1
         STRATEGIC_SEARCH_SCROLL.set(0.5, main=self)
         if not self._strategy_search_scroll_appear():
             return False
 
+        missed = Timer(5, count=8).start()
         for _ in self.loop():
             self.appear(STRATEGIC_SEARCH_DEVICE_CHECK, offset=(20, 200), similarity=0.7)
             STRATEGIC_SEARCH_DEVICE_STOP.load_offset(STRATEGIC_SEARCH_DEVICE_CHECK)
@@ -120,8 +164,14 @@ class StrategicSearchHandler(MapEventHandler):
                 break
             if self._strategy_option_selected(STRATEGIC_SEARCH_DEVICE_CONTINUE):
                 logger.attr('遭遇装置', '继续')
-                self.device.click(STRATEGIC_SEARCH_DEVICE_STOP)
+                self.device.click(self._strategy_option_click(STRATEGIC_SEARCH_DEVICE_STOP))
+                missed.reset()
                 continue
+            if self._strategy_option_unrecognized(missed, '遭遇装置'):
+                return False
+        else:
+            logger.warning('[大世界-策略] 无法识别选项 遭遇装置，放弃本次设置')
+            return False
 
         STRATEGIC_SEARCH_SCROLL.drag_threshold = 0.05
         STRATEGIC_SEARCH_SCROLL.edge_add = (0.5, 0.8)
@@ -129,6 +179,7 @@ class StrategicSearchHandler(MapEventHandler):
         if not self._strategy_search_scroll_appear():
             return False
 
+        missed = Timer(5, count=8).start()
         for _ in self.loop():
             self.appear(STRATEGIC_SEARCH_SUBMIT_CHECK, offset=(20, 20), similarity=0.7)
             STRATEGIC_SEARCH_SUBMIT_OFF.load_offset(STRATEGIC_SEARCH_SUBMIT_CHECK)
@@ -139,8 +190,14 @@ class StrategicSearchHandler(MapEventHandler):
                 break
             if self._strategy_option_selected(STRATEGIC_SEARCH_SUBMIT_OFF):
                 logger.attr('自动提交', '关闭')
-                self.device.click(STRATEGIC_SEARCH_SUBMIT_ON)
+                self.device.click(self._strategy_option_click(STRATEGIC_SEARCH_SUBMIT_ON))
+                missed.reset()
                 continue
+            if self._strategy_option_unrecognized(missed, '自动提交'):
+                return False
+        else:
+            logger.warning('[大世界-策略] 无法识别选项 自动提交，放弃本次设置')
+            return False
 
         return True
 

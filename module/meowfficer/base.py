@@ -2,6 +2,7 @@
 处理界面加载等待、信息弹窗关闭和每日重置时间计算。
 """
 
+from module.base.button import Button
 from module.base.timer import Timer
 from module.combat.assets import GET_ITEMS_1
 from module.config.utils import get_server_next_update
@@ -9,6 +10,9 @@ from module.logger import logger
 from module.meowfficer.assets import *
 from module.ui.assets import MEOWFFICER_CHECK, MEOWFFICER_INFO
 from module.ui.ui import UI
+
+# 9.3 Comf-Fort 改成居中弹窗，右上角是红色关闭按钮。旧版全屏猫窝没有这块颜色。
+FORT_POPUP_CLOSE = (999, 109, 1048, 162)
 
 
 class MeowfficerBase(UI):
@@ -42,6 +46,24 @@ class MeowfficerBase(UI):
             # 处理指挥喵信息弹窗
             if self.ui_additional():
                 continue
+
+    def fort_popup_open(self):
+        """当前画面是 9.3 的 Comf-Fort 弹窗。
+
+        空槽位上的食物图标和旧版「可打扫」图标长得一样，但点击点在弹窗外面。
+        红叉只出现在新弹窗上。
+
+        Returns:
+            bool: 右上角红色关闭按钮可见。
+        """
+        return self.image_color_count(
+            FORT_POPUP_CLOSE, color=(233, 110, 96), threshold=45, count=400)
+
+    def _click_fort_popup_close(self):
+        """点击 Comf-Fort 弹窗的红色关闭按钮。"""
+        self.device.click(Button(
+            area=FORT_POPUP_CLOSE, color=(233, 110, 96),
+            button=FORT_POPUP_CLOSE, name='MEOWFFICER_FORT_CLOSE'))
 
     def meow_additional(self):
         """处理界面切换过程中可能出现的额外弹窗（如 MEOWFFICER_INFO）。
@@ -106,6 +128,14 @@ class MeowfficerBase(UI):
                 skip_first_screenshot = False
             else:
                 self.device.screenshot()
+
+            # 新弹窗盖住页面标题，先关掉，否则会去点标题并一直点到重启。
+            if self.fort_popup_open():
+                if click_timer.reached():
+                    logger.info('[指挥喵-菜单关闭] 关闭 Comf-Fort 弹窗')
+                    self._click_fort_popup_close()
+                    click_timer.reset()
+                continue
 
             # 判定结束
             if self.match_template_color(MEOWFFICER_CHECK, offset=(20, 20)):

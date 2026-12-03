@@ -48,9 +48,10 @@ from module.raid.assets import *
 from module.shop.assets import NAV_GENERAL, SHOP_REFRESH_CHECK, TAB_GENERAL, TAB_MERIT
 from module.ui.assets import *
 from module.ui.page import (Page, page_academy, page_archives, page_campaign, page_campaign_menu,
-                            page_daily, page_dormmenu, page_event, page_exercise, page_in_map,
-                            page_main, page_main_white, page_munitions, page_os, page_settings,
-                            page_shop, page_sp, page_tactical)
+                            page_coalition, page_coalition_veritas, page_daily, page_dormmenu,
+                            page_event, page_exercise, page_in_map, page_main, page_main_white,
+                            page_munitions, page_os, page_settings, page_shop, page_sp,
+                            page_tactical)
 from module.ui_white.assets import *
 
 
@@ -156,6 +157,11 @@ class UI(InfoHandler):
         SWITCH_1_HARD 会点到作战档案。
         """
         if bridged is None or self._ui_pages_equivalent(bridged, destination):
+            return False
+        # 联动心跳只有 BOSSRUSH_MAIN → page_coalition。
+        # Veritas 像素已命中时，空等一个不会出现的页名会截图卡死并重启
+        # （2026-11-25 六个账号，忽略 page_coalition_veritas 直到 30s）。
+        if {bridged, destination} == {page_coalition, page_coalition_veritas}:
             return False
         return True
 

@@ -68,6 +68,15 @@ input[type='radio'] {accent-color: var(--theme-primary-bg); width: 18px; height:
 .toggle.on > span {transform: translateX(20px)}
 .toggle.mixed::before {background: color-mix(in srgb, var(--theme-toggle-on) 42%, var(--theme-toggle-off))}
 .toggle.mixed > span {transform: translateX(10px)}
+/* 共用编辑里各配置不一致时，开关停在轨道中间，轨道取开/关之间的颜色。
+   选择器比组件库的 data-state 工具类更具体，避免被 unchecked 的贴左样式盖掉。 */
+[data-slot='switch'][data-mixed][data-state] {
+  background: color-mix(in srgb, var(--sc-primary) 42%, var(--sc-input));
+}
+[data-slot='switch'][data-mixed] [data-slot='switch-thumb'] {
+  transform: translateX(calc(50% - 1px));
+  background: var(--sc-background);
+}
 .toggle:active:not(:disabled) > span {width: 29px}
 .toggle.on:active:not(:disabled) > span {transform: translateX(17px)}
 

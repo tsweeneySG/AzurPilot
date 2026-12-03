@@ -51,7 +51,7 @@ interface DomainInfo {
 }
 
 function localized(zhCN: string, enUS: string, jaJP: string, zhTW: string): LocalizedText {
-  return {'zh-CN': zhCN, 'en-US': enUS, 'ja-JP': jaJP, 'zh-TW': zhTW}
+  return {'zh-CN': zhCN, 'en-US': enUS, 'ja-JP': jaJP, 'zh-TW': zhTW, 'zh-CN-neko': zhCN}
 }
 
 const domainByTask: Record<ShopStrategyTask, DomainInfo> = {
@@ -315,6 +315,7 @@ const copyByLanguage: Record<Language, HelpCopy> = {
   'en-US': enUS,
   'ja-JP': jaJP,
   'zh-TW': zhTW,
+  'zh-CN-neko': zhCN,
 }
 
 function interpolate(template: string, domain: string): string {

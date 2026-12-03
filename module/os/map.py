@@ -1446,7 +1446,13 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
             backup = self.config.temporary(Campaign_UseAutoSearch=True)
             try:
                 if strategic:
-                    self.strategic_search_start(skip_first_screenshot=True)
+                    if self.strategic_search_start(skip_first_screenshot=True):
+                        self._strategic_search_started = True
+                    elif not getattr(self, '_strategic_search_started', False):
+                        # 第一次就没打开面板时不要再进守护循环空等。
+                        # 上一轮已经启动过则保留已有战斗计数，交给外层收尾。
+                        logger.warning('[大世界-搜索] 策略搜索未能启动，结束本次搜索')
+                        return finished_combat
                 combat = self.os_auto_search_daemon(
                     drop=drop, strategic=strategic, interrupt=interrupt
                 )
@@ -1880,7 +1886,11 @@ class OSMap(MapEventResumeMixin, OSFleet, Map, GlobeCamera, StorageHandler, Stra
             method=opsi_drop_record(self.config),
         ) as drop:
             try:
+                self._strategic_search_started = False
                 combat = self.os_auto_search_run(drop, strategic=True)
+                if not getattr(self, '_strategic_search_started', False):
+                    logger.warning('[大世界-搜索] 策略搜索没有启动')
+                    return False
                 drop.set_combat_count(combat)
                 if drop.count:
                     drop.add(self.device.image)

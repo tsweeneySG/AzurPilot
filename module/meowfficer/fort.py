@@ -34,8 +34,12 @@ class MeowfficerFort(MeowfficerBase):
             else:
                 self.device.screenshot()
 
+            # 9.3 弹窗已经打开时，进入键和左侧打扫点都在弹窗外面。
+            # 空槽上的食物图标会一直被认成「可打扫」，连点会把游戏重启。
+            popup = self.fort_popup_open()
+
             # 意外退出猫窝时重新进入
-            if self.appear_then_click(MEOWFFICER_FORT_ENTER, offset=(20, 20), interval=3):
+            if not popup and self.appear_then_click(MEOWFFICER_FORT_ENTER, offset=(20, 20), interval=3):
                 check_timer.reset()
                 confirm_timer.reset()
                 continue
@@ -52,7 +56,7 @@ class MeowfficerFort(MeowfficerBase):
                 confirm_timer.reset()
                 continue
 
-            if check_timer.reached():
+            if check_timer.reached() and not popup:
                 is_chore = self.image_color_count(
                     MEOWFFICER_FORT_CHORE, color=(247, 186, 90),
                     threshold=20, count=50)

@@ -68,7 +68,7 @@ class Device(Screenshot, Control, AppControl, Input):
     click_record = collections.deque(maxlen=50)
     stuck_timer = Timer(60, count=60).start()
     stuck_timer_long = Timer(195, count=195).start()
-    stuck_long_wait_list = ['BATTLE_STATUS_S', 'PAUSE', 'LOGIN_CHECK', 'TEMPLATE_MANJUU']
+    stuck_long_wait_list = ['BATTLE_STATUS_S', 'PAUSE', 'LOGIN_CHECK', 'TEMPLATE_MANJUU', 'INFO_LOADING']
     _prev_fingerprint = None
     _stuck_image_timer = Timer(30, count=0)
 

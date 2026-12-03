@@ -55,6 +55,10 @@ class CoalitionCombat(CoalitionUI, CampaignBase):
             else:
                 self.device.screenshot()
 
+            # 断线框盖在结算上。结算循环不点确认，画面不动，30 秒后重启。
+            if self.handle_popup_confirm('COALITION_REENTER'):
+                continue
+
             # 退出条件
             if self.is_combat_loading():
                 break

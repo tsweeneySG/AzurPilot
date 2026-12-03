@@ -275,7 +275,8 @@ export function TaskConfig() {
         const restrictedLua = field.mode === 'restricted_lua'
         const shopMode = group === 'ShopAdvanced' && arg === 'Mode'
         // 「立刻运行」只对每个任务的调度时间有意义，其他时间字段（如仪表盘记录时间）不显示。
-        const runNow = !allMode && group === 'Scheduler' && arg === 'NextRun' && !readonly
+        // 共用编辑走同一队列：空时间回落默认值，一次写入每个配置。
+        const runNow = group === 'Scheduler' && arg === 'NextRun' && !readonly
         const clearProgress = path === 'OpsiExplore.OpsiExplore.ExploreProgress'
           || path === 'OpsiScheduling.OpsiSmartExplore.Progress'
         const isMultiline = ['textarea', 'task_priority', 'yaml', 'storage'].includes(field.type) || field.mode === 'yaml' || restrictedLua

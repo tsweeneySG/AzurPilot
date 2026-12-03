@@ -27,6 +27,7 @@ describe('配置输入控件', () => {
     const onChange = vi.fn()
     const switchHtml = wrap(<FieldInput id="enable" label="启用" type="checkbox" value={false} mixed onChange={onChange}/>)
     expect(switchHtml).toContain('aria-checked="mixed"')
+    expect(switchHtml).toContain('data-mixed=""')
     const selectHtml = wrap(<FieldInput id="stage" label="关卡" type="select" value="12-4" options={['12-4', '7-2']} mixed onChange={onChange}/>)
     expect(selectHtml).toContain('混合')
     // 收起的组件库下拉只显示文案；哨兵留在选项值里，不写进触发器。

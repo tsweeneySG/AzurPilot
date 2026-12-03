@@ -13,10 +13,10 @@ from module.base.utils import crop
 from module.coalition.assets import *
 from module.combat.assets import BATTLE_PREPARATION
 from module.combat.combat import Combat
-from module.exception import CampaignNameError, RequestHumanTakeover, ScriptError
+from module.exception import CampaignNameError, RequestHumanTakeover, ScriptEnd, ScriptError
 from module.logger import logger
 from module.ocr.models import OCR_MODEL
-from module.ui.assets import BACK_ARROW
+from module.ui.assets import BACK_ARROW, OS_CHECK
 from module.ui.page import get_coalition_page
 from module.ui.switch import Switch
 
@@ -193,6 +193,7 @@ class CoalitionUI(Combat):
             fleet_switch.add_state('single', HORROR_SWITCH_SINGLE)
             fleet_switch.add_state('multi', HORROR_SWITCH_MULTI)
         elif event == 'coalition_20261124':
+            # EN 的 Solo / Coalition 标签更宽，选中色块和点击落在各自胶囊上。
             fleet_switch.add_state('single', VERITAS_SWITCH_SINGLE)
             fleet_switch.add_state('multi', VERITAS_SWITCH_MULTI)
         else:
@@ -470,7 +471,8 @@ class CoalitionUI(Combat):
             bool: 是否进行了点击配置。
 
         Raises:
-            RequestHumanTakeover: 舰队未就绪或旗舰/先锋为空，请求人工介入。
+            ScriptEnd: 旗舰或先锋是空的。关掉编队并推迟到下次服务器刷新。
+                空舰队重启模拟器也填不上船。
         """
         stage = stage.lower()
 
@@ -493,20 +495,24 @@ class CoalitionUI(Combat):
         if clicked and event == 'coalition_20261124':
             return True
 
-        if self.appear(FLEET_NOT_PREPARED, offset=(20, 20)):
-            logger.critical('[联动] 舰队未就绪')
-            logger.critical('[联动] 请先就绪舰队')
-            raise RequestHumanTakeover
-        if self.appear(EMPTY_FLAGSHIP, offset=(20, 20)):
-            logger.critical('[联动] 舰队未就绪')
-            logger.critical('[联动] 请先就绪舰队')
-            raise RequestHumanTakeover
-        if self.appear(EMPTY_VANGUARD, offset=(20, 20)):
-            logger.critical('[联动] 舰队未就绪')
-            logger.critical('[联动] 请先就绪舰队')
-            raise RequestHumanTakeover
+        if self.coalition_fleet_is_empty():
+            logger.warning('[联动] 舰队是空的，关掉编队并推迟到下次服务器刷新')
+            logger.warning('[联动] 空舰队重启模拟器也填不上船')
+            self.coalition_map_exit(event)
+            self.config.task_delay(server_update=True)
+            raise ScriptEnd('联动舰队是空的')
 
         return clicked
+
+    def coalition_fleet_is_empty(self):
+        """旗舰或先锋槽位是加号，或出现「前排先锋」未就绪文案。"""
+        if self.appear(FLEET_NOT_PREPARED, offset=(20, 20)):
+            return True
+        if self.appear(EMPTY_FLAGSHIP, offset=(20, 20)):
+            return True
+        if self.appear(EMPTY_VANGUARD, offset=(20, 20)):
+            return True
+        return False
 
     def coalition_map_exit(self, event):
         """退出当前关卡编成或准备界面，返回联动主界面。
@@ -573,8 +579,20 @@ class CoalitionUI(Combat):
         campaign_click = 0
         campaign_difficulty_click = 0
         fleet_click = 0
+        os_escape = 0
 
         for _ in self.loop():
+            # 选关坐标点到战役菜单的大世界入口后，进关循环认不出海图，会干等到重启。
+            if self.appear(OS_CHECK, offset=(20, 20)):
+                os_escape += 1
+                if os_escape > 2:
+                    logger.warning('[联动] 反复进到大世界，停止这次联动')
+                    raise ScriptEnd('联动进关时停在大世界')
+                logger.warning('[联动] 进关时停在大世界，先回到联动')
+                self.ui_goto_coalition()
+                campaign_click = 0
+                campaign_timer.reset()
+                continue
             # 异常检查
             if campaign_click > 5:
                 logger.critical(f"[联动] 无法进入 {button or stage}，尝试次数过多")

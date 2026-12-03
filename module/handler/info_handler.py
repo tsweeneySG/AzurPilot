@@ -130,7 +130,30 @@ class InfoHandler(ModuleBase):
 
         return handled
 
+    _info_loading_log = Timer(10)
+
+    def _wait_info_loading(self):
+        """「情報 / INFORMATION」加载框还在转圈。
+
+        蓝底「确定」和紧急委托是同一个按钮。这个框点不掉，连点会记成
+        同一按钮点太多次，把游戏重启。小鸡动画也很小，16x16 指纹可能不变，
+        所以清掉截图静止计时，交给长等待。
+        """
+        if not self.appear(INFO_LOADING, offset=(30, 30)):
+            return False
+        # 科研开始的消耗确认也用这个标题，确定在右侧。加载转圈的确定在正中，对不上。
+        if self.appear(POPUP_CONFIRM, offset=(30, 30), interval=2):
+            logger.info('[处理器-弹窗] 情报确认，点击确定')
+            self.device.click(POPUP_CONFIRM)
+            return True
+        if self._info_loading_log.reached_and_reset():
+            logger.info('[处理器-弹窗] 情报弹窗还在加载')
+        self.device._stuck_image_timer.clear()
+        return True
+
     _popup_offset = (3, 30)
+    # 「Got it」连续无效这么多次后改点「Go」。Go 会离开当前界面，外层导航再回来。
+    _guild_popup_cancel_tries_before_go = 2
 
     def handle_popup_confirm(self, name='', offset=None, interval=2):
         """处理确认弹窗，点击确认按钮。
@@ -143,6 +166,8 @@ class InfoHandler(ModuleBase):
         Returns:
             bool: 是否成功点击确认按钮。
         """
+        if self._wait_info_loading():
+            return True
         try:
             from module.alas_bridge.actions import bridge_enabled
             if bridge_enabled(self.config):
@@ -176,6 +201,12 @@ class InfoHandler(ModuleBase):
             POPUP_CONFIRM_WHITE_BOLD.name = POPUP_CONFIRM_WHITE_BOLD.name + '_' + name
             self.device.click(POPUP_CONFIRM_WHITE_BOLD)
             POPUP_CONFIRM_WHITE_BOLD.name = POPUP_CONFIRM_WHITE_BOLD.name[:-len(name) - 1]
+            return True
+        # 白底 Notice（100404）的 Confirm 是黑底黄字，蓝/白确认模板都对不上。
+        if self.appear(NETWORK_NOTICE_CONFIRM, offset=(30, 30), interval=interval):
+            NETWORK_NOTICE_CONFIRM.name = NETWORK_NOTICE_CONFIRM.name + '_' + name
+            self.device.click(NETWORK_NOTICE_CONFIRM)
+            NETWORK_NOTICE_CONFIRM.name = NETWORK_NOTICE_CONFIRM.name[:-len(name) - 1]
             return True
         return False
 
@@ -275,6 +306,8 @@ class InfoHandler(ModuleBase):
         # 两种弹窗共用同位置的「确定」；先核对换队正文，避免委托处理器抢走战败信号。
         if self.appear(FLEET_UNAVAILABLE, offset=(160, 30)):
             return False
+        if self._wait_info_loading():
+            return True
         appear = self.appear(GET_MISSION, offset=True, interval=2)
         if appear:
             logger.info('[处理器-委托] 收到紧急委托')
@@ -579,14 +612,29 @@ class InfoHandler(ModuleBase):
     def handle_guild_popup_cancel(self):
         """处理大舰队取消弹窗。
 
+        「Got it」走 GuildMsgBoxMgr:Hide()，先执行 OnHide 再关闭。
+        OnHide 抛错时弹窗留在屏幕上，继续点「Got it」不会有变化。
+        右侧「Go」走 Close()，仍然能关掉。连续两次「Got it」无效后改点「Go」，
+        避免作战循环卡在这张弹窗上。「Go」会进入大舰队，外层页面导航再回到任务。
+
         Returns:
-            bool: 是否点击了取消。
+            bool: 是否点击了按钮。
         """
-        if self.appear(GUILD_POPUP_CONFIRM, offset=self._popup_offset) \
-                and self.appear(GUILD_POPUP_CANCEL, offset=self._popup_offset, interval=2):
-            self.device.click(GUILD_POPUP_CANCEL)
+        confirm_visible = self.appear(GUILD_POPUP_CONFIRM, offset=self._popup_offset)
+        if confirm_visible and self.appear(
+                GUILD_POPUP_CANCEL, offset=self._popup_offset, interval=2):
+            tries = getattr(self, '_guild_popup_cancel_tries', 0) + 1
+            self._guild_popup_cancel_tries = tries
+            if tries > self._guild_popup_cancel_tries_before_go:
+                logger.warning('[大舰队弹窗] 「Got it」未关闭弹窗，改为点击「Go」')
+                self.device.click(GUILD_POPUP_CONFIRM)
+                self._guild_popup_cancel_tries = 0
+            else:
+                self.device.click(GUILD_POPUP_CANCEL)
             return True
 
+        if not confirm_visible:
+            self._guild_popup_cancel_tries = 0
         return False
 
     def handle_mission_popup_go(self):
