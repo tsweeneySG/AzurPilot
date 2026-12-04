@@ -8,6 +8,7 @@ import { Switch } from './task-ui/switch'
 import type { Value } from '../api/types'
 import { lazy, Suspense } from 'react'
 import { AutoTextarea } from './AutoTextarea'
+import { TaskPriorityEditor } from './TaskPriorityEditor'
 import { useApp } from '../app/context'
 import { MIXED_SENTINEL, concreteTextDraft, concreteValue, nextSwitch, toggleMultiselect } from '../config/commonEdit'
 
@@ -15,7 +16,7 @@ const YamlEditor = lazy(() => import('./YamlEditor').then(module => ({default: m
 const FilterEditor = lazy(() => import('./FilterEditor').then(module => ({default: module.FilterEditor})))
 
 interface Props {
-  id: string; value: Value; onChange: (value: Value) => void; type?: string
+  id: string; value: Value; defaultValue?: Value; onChange: (value: Value) => void; type?: string
   options?: Value[]; disabled?: boolean; label: string; mode?: string; translateOption?: (value: Value) => string
   preserveText?: boolean; invalid?: boolean; resubmitOnEdit?: boolean
   /** 各配置取值不一致。提交只发生在用户给出具体值之后。 */
@@ -36,6 +37,7 @@ interface Props {
 export function FieldInput({
   id,
   value,
+  defaultValue,
   onChange,
   type,
   options,
@@ -132,12 +134,24 @@ export function FieldInput({
       </Select>
     )
   }
+  if (type === 'task_priority') {
+    return (
+      <TaskPriorityEditor
+        id={id}
+        value={String(value ?? '')}
+        defaultValue={typeof defaultValue === 'string' ? defaultValue : undefined}
+        disabled={disabled}
+        label={label}
+        invalid={invalid}
+        onChange={onChange}
+      />
+    )
+  }
 
   // 未显式标注类型的筛选字段靠启发式兜底：id 以 filter/priority/order 结尾，或值里带 > 类比较符。
   const isFilter =
     mode === 'filter' ||
     type === 'filter' ||
-    type === 'task_priority' ||
     /(?:^|[._])\w*(?:filter|priority|order)$/i.test(id) ||
     (typeof value === 'string' && /[>＞﹥›˃ᐳ❯]/.test(value))
 
