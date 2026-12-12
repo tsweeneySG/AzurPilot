@@ -61,9 +61,11 @@ class ZoneSelectEnTest(unittest.TestCase):
 
     def test_bold_pictures_only_match_their_own_option(self):
         g = globe(frame())
-        self.assertIs(g._zone_select_appear(SELECT_SAFE), ZONE_SELECT_EN_BOLD[SELECT_SAFE])
-        self.assertIs(g._zone_select_appear(SELECT_DANGEROUS), ZONE_SELECT_EN_BOLD[SELECT_DANGEROUS])
-        self.assertIs(g._zone_select_appear(SELECT_STRONGHOLD), ZONE_SELECT_EN_BOLD[SELECT_STRONGHOLD])
+        for select in ZONE_SELECT_EN_BOLD:
+            with self.subTest(select=select):
+                self.assertTrue(g.appear(ZONE_SELECT_EN_BOLD[select], offset=g._zone_select_offset,
+                                         similarity=g._zone_select_similarity))
+                self.assertIn(g._zone_select_appear(select), g._zone_select_variants(select))
 
     def test_select_clicks_secured_option(self):
         g = globe(frame())
@@ -71,7 +73,8 @@ class ZoneSelectEnTest(unittest.TestCase):
         g.loop = lambda *a, **k: iter(range(5))
         with mock.patch.object(GlobeOperation, 'is_zone_pinned', lambda self: next(pinned)):
             g.zone_select_execute(SELECT_SAFE)
-        g.device.click.assert_called_once_with(ZONE_SELECT_EN_BOLD[SELECT_SAFE])
+        g.device.click.assert_called_once()
+        self.assertIn(g.device.click.call_args.args[0], g._zone_select_variants(SELECT_SAFE))
 
     def test_bold_pictures_not_used_on_other_servers(self):
         server.server = 'cn'

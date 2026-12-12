@@ -599,6 +599,18 @@ class ConfigService:
             edited_groups.setdefault((task, group), set()).add(arg)
             if group == 'ShopAdvanced':
                 affected_shop_tasks.add(task)
+        if 'FleetInfo.FleetRotation.Rules' in seen:
+            from module.runtime.fleet_rotation import has_candidates, parse_rules, validate_fixed_candidates
+            fields = data.get('FleetInfo', {})
+            try:
+                rules = parse_rules(fields['FleetRotation']['Rules'])
+                if any(has_candidates(rule) for rule in rules.values()):
+                    result = fields.get('FleetInfo', {}).get('Result', {})
+                    if isinstance(result, str):
+                        result = json.loads(result or '{}')
+                    validate_fixed_candidates(rules, result)
+            except ValueError as exc:
+                raise ApiError('INVALID_PARAMS', str(exc)) from exc
         # 同一批可能同时修改包名，必须以最终服务器校验显式选择的活动。
         unified_options = unified_event_options(data, self.args)
         if unified_options and UNIFIED_EVENT_PATH in seen:

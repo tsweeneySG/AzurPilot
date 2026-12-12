@@ -779,6 +779,7 @@ class TestSchedulerRecovery(unittest.TestCase):
     def test_main_continues_when_resource_observation_cannot_get_write_lock(self):
         from module.log_res import LogRes
         from module.scheduler.store import ProgramStore
+        from module.persistence.write_queue import write_queue
 
         directory = Path(self.enterContext(
             TemporaryDirectory(ignore_cleanup_errors=True)
@@ -797,14 +798,18 @@ class TestSchedulerRecovery(unittest.TestCase):
 
         # 资源观测已改为排队写入。持有写锁时主线仍应完成，且不把同步 observe 的忙等警告当成失败。
         with patch('module.config.utils.filepath_config', return_value=profile), \
-                patch('module.statistics.resource_flow.observe') as ledger, \
+                patch('module.statistics.resource_flow.observe_async') as ledger, \
                 patch.object(LogRes, '_record_all_resource_snapshot') as snapshot, \
-                store.database.transaction():
+                patch.object(write_queue, '_schedule'), store.database.transaction():
             self.assertIs(script.run('main'), True)
+            self.assertEqual({}, store.observations('testpilot'))
+            self.assertGreater(write_queue.pending(), 0)
 
         self.assertEqual(456, script.config.modified['Dashboard.Oil.Value'])
-        ledger.assert_not_called()
-        snapshot.assert_called_once()
+        self.assertTrue(write_queue.flush())
+        self.assertEqual(456, store.observations('testpilot')['Oil']['Value'])
+        ledger.assert_called_once()
+        snapshot.assert_called_once_with({'Oil': 456})
         script.config.task_call.assert_not_called()
         script._try_restart_emulator.assert_not_called()
         self.assertEqual({}, script.task_restart_record)
