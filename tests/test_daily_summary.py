@@ -22,6 +22,7 @@ from module.statistics.daily_summary import (
     parse_daily_summary_trigger,
     resolve_daily_summary_server,
 )
+from module.statistics.daily_summary_text import DAILY_SUMMARY_SYSTEM_PROMPT_EN
 from module.statistics.daily_summary_store import DailySummaryStore
 
 
@@ -109,6 +110,13 @@ class TestDailySummaryText(unittest.TestCase):
         self.assertIn('可以使用少量颜文字，不使用 Emoji', DAILY_SUMMARY_SYSTEM_PROMPT)
         self.assertIn('Cube=魔方', DAILY_SUMMARY_SYSTEM_PROMPT)
         self.assertIn('只输出纯文本正文', DAILY_SUMMARY_SYSTEM_PROMPT)
+
+    def test_english_prompt_is_plain_text(self):
+        self.assertIn('<facts>', DAILY_SUMMARY_SYSTEM_PROMPT_EN)
+        self.assertIn('Do not guess', DAILY_SUMMARY_SYSTEM_PROMPT_EN)
+        self.assertIn('Do not use emoji', DAILY_SUMMARY_SYSTEM_PROMPT_EN)
+        self.assertIn('ActionPoint=action points', DAILY_SUMMARY_SYSTEM_PROMPT_EN)
+        self.assertNotIn('喵', DAILY_SUMMARY_SYSTEM_PROMPT_EN)
 
 
 class TestDailySummaryWindow(unittest.TestCase):

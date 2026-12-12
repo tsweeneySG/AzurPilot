@@ -43,6 +43,7 @@ from module.config.utils import (
 
 from module.exception import GameStuckError, GameTooManyClickError, RequestHumanTakeover, ScriptError
 from module.logger import logger
+from module.notify.push_text import coin_task_label_en, onepush_text
 from module.os.map import OSMap
 from module.os.tasks.task_context import TaskDelayRequest, current_opsi_context, opsi_task_context
 from module.os.tasks.smart_explore import SmartExploreMixin
@@ -299,18 +300,21 @@ class CoinTaskMixin:
     
     # ==================== 推送通知相关方法 ====================
     
-    def notify_push(self, title, content):
+    def notify_push(self, title, content, onepush_title=None, onepush_content=None):
         """
         发送推送通知（智能调度功能）
         
         Args:
-            title (str): 通知标题（会自动添加实例名称前缀）
-            content (str): 通知内容
+            title (str): 启动器使用的中文标题（会自动添加实例名称前缀）
+            content (str): 启动器使用的中文正文
+            onepush_title (str | None): en-US 时发给 OnePush 的标题。省略则与启动器相同。
+            onepush_content (str | None): en-US 时发给 OnePush 的正文。
             
         Notes:
             - 仅在启用智能调度时生效
             - 启动器推送和 OnePush 推送分别由各自配置控制
             - 标题会自动格式化为 "[AzurPilot <实例名>] 原标题" 的形式
+            - 启动器关键字匹配始终看中文 title，不看 onepush_title
 
         Returns:
             bool: True 表示推送成功发送，False 表示未发送或发送失败
@@ -371,10 +375,17 @@ class CoinTaskMixin:
 
         try:
             from module.notify import handle_notify as notify_handle_notify
+            from module.notify.push_text import onepush_uses_english
+            push_title = formatted_title
+            push_body = content
+            if onepush_uses_english() and onepush_title:
+                push_title = onepush_title
+                if onepush_content is not None:
+                    push_body = onepush_content
             success = notify_handle_notify(
                 push_config,
-                title=formatted_title,
-                content=content
+                title=push_title,
+                content=push_body
             )
             if success:
                 logger.info(f"[大世界-智能调度] 推送通知成功: {formatted_title}")
@@ -503,6 +514,8 @@ class CoinTaskMixin:
             logger.exception('Failed to load last AP notification')
 
         content = f"总行动力: {total_ap}"
+        message_id = 'ap_changed'
+        fields = {'instance': instance_name, 'total_ap': total_ap}
         if previous_ap is not None:
             ap_delta = total_ap - previous_ap
             if ap_delta == 0:
@@ -510,15 +523,22 @@ class CoinTaskMixin:
                 return
             if ap_delta > 0:
                 content = f"总行动力: {total_ap} 上涨{ap_delta}行动力"
+                message_id = 'ap_changed_up'
+                fields['delta'] = ap_delta
             else:
                 content = f"总行动力: {total_ap} 下跌{abs(ap_delta)}行动力"
+                message_id = 'ap_changed_down'
+                fields['delta'] = abs(ap_delta)
 
         if not self._can_send_ap_notification('_last_ap_notification_time'):
             return
 
+        en_title, en_body = onepush_text(message_id, **fields)
         pushed = self.notify_push(
             title="[AzurPilot] 行动力出现变化！",
-            content=content
+            content=content,
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
         if pushed:
             self._mark_ap_notification_sent('_last_ap_notification_time')
@@ -1160,17 +1180,33 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
             )
             if yellow_coins < coin_target:
                 coin_status = f'黄币 {yellow_coins} 低于补黄币目标 {coin_target}'
+                coin_status_en = (
+                    f'Operation coins {yellow_coins} are below the target {coin_target}'
+                )
             else:
                 coin_status = f'黄币 {yellow_coins} 已达到补黄币阈值 {coin_target}'
+                coin_status_en = (
+                    f'Operation coins {yellow_coins} have reached the target {coin_target}'
+                )
             self.handle_first_auto_search(run=True)
             if self._run_scheduled_coin_task_once(self.TASK_NAME_MEOWFFICER_FARMING, 0):
+                en_title, en_body = onepush_text(
+                    'overflow_meow',
+                    instance=getattr(self.config, 'config_name', 'AzurPilot'),
+                    coin_status=coin_status_en,
+                    total_ap=total_ap,
+                    need=meow_ap_preserve,
+                    current_ap=current_ap,
+                )
                 self.notify_push(
                     title='[AzurPilot] 防止行动力溢出 - 已执行耄耋相接',
                     content=(
                         f'{coin_status}\n'
                         f'总行动力 {total_ap} 低于补黄币保留 {meow_ap_preserve}\n'
                         f'已由 OpsiScheduling 执行一轮耄耋相接清理当前行动力 {current_ap}'
-                    )
+                    ),
+                    onepush_title=en_title,
+                    onepush_content=en_body,
                 )
                 return
 
@@ -1510,12 +1546,22 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
         if not self._can_send_ap_notification('_last_ap_coins_insufficient_notification_time'):
             return
 
+        en_title, en_body = onepush_text(
+            'ap_and_coins_low',
+            instance=getattr(self.config, 'config_name', 'AzurPilot'),
+            coins=yellow_coins,
+            coin_target=coin_target,
+            total_ap=total_ap,
+            need=meow_ap_preserve,
+        )
         pushed = self.notify_push(
             title="[AzurPilot] 智能调度- 黄币与行动力双重不足",
             content=(
                 f"黄币: {yellow_coins}，补黄币阈值: {coin_target}\n"
                 f"总行动力 {total_ap} 不足 (需要 {meow_ap_preserve})\n推迟任务"
-            )
+            ),
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
         if pushed:
             self._mark_ap_notification_sent('_last_ap_coins_insufficient_notification_time')
@@ -1533,9 +1579,17 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
         if not self._can_send_ap_notification('_last_ap_insufficient_notification_time'):
             return
 
+        en_title, en_body = onepush_text(
+            'ap_low',
+            instance=getattr(self.config, 'config_name', 'AzurPilot'),
+            total_ap=total_ap,
+            reserve=min_reserve,
+        )
         pushed = self.notify_push(
             title="[AzurPilot] 智能调度- 行动力不足",
-            content=f"总行动力 {total_ap} 低于最低保留 {min_reserve}，推迟任务"
+            content=f"总行动力 {total_ap} 低于最低保留 {min_reserve}，推迟任务",
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
         if pushed:
             self._mark_ap_notification_sent('_last_ap_insufficient_notification_time')
@@ -1556,9 +1610,15 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
         all_coin_tasks = self._get_enabled_coin_tasks()
         if not all_coin_tasks:
             logger.error('[大世界-智能调度] 没有启用任何黄币补充任务，停止智能调度')
+            en_title, en_body = onepush_text(
+                'no_coin_task',
+                instance=getattr(self.config, 'config_name', 'AzurPilot'),
+            )
             self.notify_push(
                 title='[AzurPilot] 智能调度- 未启用黄币补充任务',
                 content='请至少启用耄耋相接、隐秘海域、深渊坐标或塞壬要塞中的一项',
+                onepush_title=en_title,
+                onepush_content=en_body,
             )
             self._delay_smart_scheduling_to_server_update('未启用黄币补充任务')
             self.config.task_stop()
@@ -1636,11 +1696,22 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
         setattr(self.config, attempt_key, (task_name, now))
 
         task_display = self.TASK_NAMES.get(task_name, task_name)
+        en_title, en_body = onepush_text(
+            'coin_task_proxy',
+            instance=getattr(self.config, 'config_name', 'AzurPilot'),
+            coins=yellow_coins,
+            coin_target=coin_target,
+            total_ap=total_ap,
+            need=meow_ap_preserve,
+            task=coin_task_label_en(task_name, task_display),
+        )
         pushed = self.notify_push(
             title="[AzurPilot] 智能调度- 已代理执行黄币补充任务",
             content=(f"黄币: {yellow_coins}，补黄币阈值: {coin_target}\n"
                      f"总行动力: {total_ap} (需要 {meow_ap_preserve})\n"
-                     f"已代理执行一轮{task_display}获取黄币")
+                     f"已代理执行一轮{task_display}获取黄币"),
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
         if pushed:
             setattr(self.config, state_key, task_name)
@@ -1963,6 +2034,13 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
             f'[大世界-月末清理] 清理结束: 总行动力={total_ap}, '
             f'当前行动力={current_ap}, 保留值={month_end_preserve}'
         )
+        en_title, en_body = onepush_text(
+            'month_end_done',
+            instance=getattr(self.config, 'config_name', 'AzurPilot'),
+            total_ap=total_ap,
+            reserve=month_end_preserve,
+            current_ap=current_ap,
+        )
         self.notify_push(
             title='[AzurPilot] 智能调度- 月末清理行动力完成',
             content=(
@@ -1970,6 +2048,8 @@ class OpsiScheduling(SmartExploreMixin, CoinTaskMixin, OSMap):
                 f'总行动力: {total_ap} (保留值 {month_end_preserve})\n'
                 f'当前行动力: {current_ap}'
             ),
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
 
         # 月底最后一天（重置日当天）每隔 2 小时运行一次，其他情况延迟到服务器刷新

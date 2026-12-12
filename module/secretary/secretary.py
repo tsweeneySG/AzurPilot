@@ -460,14 +460,18 @@ class Secretary(SecretaryDockMixin, UI):
             return False
         return bool(parsed.get("provider"))
 
-    def _notify_worker(self, title, content):
+    def _notify_worker(self, title, content, push_title=None, push_content=None):
         """后台推送工作函数。
 
         Args:
-            title (str): 通知标题。
-            content (str): 通知正文。
+            title (str): 启动器通知标题。
+            content (str): 启动器通知正文。
+            push_title (str | None): OnePush 标题。省略时与启动器相同。
+            push_content (str | None): OnePush 正文。省略时与启动器相同。
         """
         instance = self.config.config_name
+        send_title = title if push_title is None else push_title
+        send_content = content if push_content is None else push_content
 
         # 秘书舰专用 OnePush 配置，留空时回退到全局错误推送配置
         if self.config.Secretary_Notify:
@@ -476,8 +480,8 @@ class Secretary(SecretaryDockMixin, UI):
                 push_config = self.config.Error_OnePushConfig
             handle_notify(
                 push_config,
-                title=title,
-                content=content,
+                title=send_title,
+                content=send_content,
             )
 
         notify_webui(
@@ -486,16 +490,18 @@ class Secretary(SecretaryDockMixin, UI):
             content=content,
         )
 
-    def notify(self, title, content):
+    def notify(self, title, content, push_title=None, push_content=None):
         """异步发送秘书舰状态通知。
 
         Args:
-            title (str): 通知标题。
-            content (str): 通知内容。
+            title (str): 启动器通知标题。
+            content (str): 启动器通知正文。
+            push_title (str | None): OnePush 标题。
+            push_content (str | None): OnePush 正文。
         """
         Thread(
             target=self._notify_worker,
-            args=(title, content),
+            args=(title, content, push_title, push_content),
             daemon=True,
         ).start()
 
@@ -531,9 +537,26 @@ class Secretary(SecretaryDockMixin, UI):
             "\n\n开始执行秘书舰更换。"
         )
 
+        from module.notify.push_text import onepush_text, onepush_uses_english
+        title = f"AzurPilot <{self.config.config_name}> 秘书舰提醒"
+        push_title, push_content = title, content
+        if onepush_uses_english():
+            group_en = ''
+            if group_full:
+                group_en = '\nSecretary group:\nEvery backup secretary is at 90 affinity'
+            push_title, push_content = onepush_text(
+                'secretary_before',
+                instance=self.config.config_name,
+                name=ship.name,
+                level=ship.level,
+                favor=ship.favorability,
+                group=group_en,
+            )
         self.notify(
-            title=f"AzurPilot <{self.config.config_name}> 秘书舰提醒",
+            title=title,
             content=content,
+            push_title=push_title,
+            push_content=push_content,
         )
 
     def notify_after_replace(self, ship, next_run, old_ship=None):
@@ -580,9 +603,32 @@ class Secretary(SecretaryDockMixin, UI):
             f"{next_run:%Y-%m-%d %H:%M:%S}"
         )
 
+        from module.notify.push_text import onepush_text, onepush_uses_english
+        title = f"AzurPilot <{self.config.config_name}> 秘书舰更换完成"
+        push_title, push_content = title, content
+        if onepush_uses_english():
+            group_en = ''
+            if group_full:
+                group_en = (
+                    '\nSecretary group:\n'
+                    'The group is still fully capped. Check the dock for another candidate.\n'
+                )
+            push_title, push_content = onepush_text(
+                'secretary_after',
+                instance=self.config.config_name,
+                old=old_ship.name if old_ship else 'dock filter',
+                name=ship.name,
+                level=ship.level,
+                favor=ship.favorability,
+                method=self.replace_type or 'dock filter',
+                group=group_en,
+                when=f'{next_run:%Y-%m-%d %H:%M:%S}',
+            )
         self.notify(
-            title=f"AzurPilot <{self.config.config_name}> 秘书舰更换完成",
+            title=title,
             content=content,
+            push_title=push_title,
+            push_content=push_content,
         )   
 
     def handle_random_group(self, enable):

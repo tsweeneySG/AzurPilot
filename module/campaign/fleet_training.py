@@ -81,7 +81,10 @@ class TrainingSession:
             self.refresh_sources()
             for fleet, slot, name in ready:
                 if identity(ships(self.result, fleet).get(slot), self.result) != name:
-                    self.delay('全舰队扫描后毕业舰船身份无法唯一确认，不停止任务')
+                    self.delay(
+                        '全舰队扫描后毕业舰船身份无法唯一确认，不停止任务',
+                        'After a full fleet scan the graduated ship is not uniquely identified. The task will not stop.',
+                    )
                 self.saved['records'][name].update(completed_for=dict(self.targets),
                                                    completed_at=now().isoformat(timespec='seconds'))
             self.save()
@@ -112,13 +115,15 @@ class TrainingSession:
             self.saved['checks'] = latest['checks']
         self.config.cross_set(TRAINING_PATH, deepcopy(self.saved))
 
-    def delay(self, message):
+    def delay(self, message, push_message=None):
         logger.warning(message)
         self.save()
         if self.checking_targets:
             mark_checked(self.config, self.context, self.targets)
         if notification_enabled(self.config):
-            notify_event(self.config, self.notification_phase, message)
+            notify_event(
+                self.config, self.notification_phase, message, push_content=push_message,
+            )
         try:
             target = now() + timedelta(hours=max(1 / 60, interval(self.config)))
         except OverflowError:
@@ -141,19 +146,30 @@ class TrainingSession:
             reading = readings.get(slot, {})
             missing = ['等级' if metric == 'level' else '好感' for metric in self.targets
                        if type(reading.get(metric)) is not int]
+            missing_en = ['level' if metric == 'level' else 'affinity' for metric in self.targets
+                          if type(reading.get(metric)) is not int]
             if missing:
-                self.delay(f'第{fleet}舰队{slot}位培养数据未确认（{"、".join(missing)}），不记录完成')
+                self.delay(
+                    f'第{fleet}舰队{slot}位培养数据未确认（{"、".join(missing)}），不记录完成',
+                    f'Fleet {fleet} slot {slot} training data is unconfirmed ({", ".join(missing_en)}). Completion was not recorded.',
+                )
             if name is None:
                 name = identity(ship, self.result, allow_duplicates=True)
                 if name is None:
-                    self.delay(f'第{fleet}舰队{slot}位培养舰名未确认，不记录完成')
+                    self.delay(
+                        f'第{fleet}舰队{slot}位培养舰名未确认，不记录完成',
+                        f'Fleet {fleet} slot {slot} ship name is unconfirmed. Completion was not recorded.',
+                    )
                 # 舰位读数仅供展示，不能写入按舰名保存的完成/排除记录，也不参与中断互换。
                 self.saved.setdefault('readings', {})[f'{fleet}:{slot}'] = {
                     'name': name, 'fleet': fleet, 'slot': slot, 'level': ship.get('level'),
                     'emotion': ship.get('emotion'), 'checked_at': now().isoformat(timespec='seconds'), **reading}
                 logger.attr(f'第{fleet}舰队{slot}位{name}培养实读', reading)
                 if completed(reading, self.targets):
-                    self.delay(f'第{fleet}舰队{slot}位{name}存在同名舰船；已读到达标数据，但身份不唯一，不记录完成或换船')
+                    self.delay(
+                        f'第{fleet}舰队{slot}位{name}存在同名舰船；已读到达标数据，但身份不唯一，不记录完成或换船',
+                        f'Fleet {fleet} slot {slot} {name} has a duplicate name. The reading meets the goal, but the identity is not unique, so completion and swap were not recorded.',
+                    )
                 logger.info('同名舰船实读已按舰位保存，尚未全部达标，继续培养，不合并同名进度')
                 continue
             was_completed = excluded(self.saved['records'].get(name, {}), self.targets)
@@ -207,7 +223,11 @@ class TrainingSession:
         self.config.cross_set_many(calibration_changes(self.config.data, snapshots, now()))
         self.runner.campaign.emotion.calibrate_selected(snapshots)
 
-    @notify_failure('培养换船失败', '本轮培养检查或换船未完成；继续沿用原异常及待完成记录处理。')
+    @notify_failure(
+        '培养换船失败',
+        '本轮培养检查或换船未完成；继续沿用原异常及待完成记录处理。',
+        push_detail='This training check or swap did not finish. Existing error handling and pending records still apply.',
+    )
     def process(self, *, fresh=False, force=False):
         if not self.targets or not self.selected or (not force and not due(self.config, self.context) and not self.saved['pending']):
             return False
@@ -229,7 +249,10 @@ class TrainingSession:
             invalid = [slot for slot in ready
                        if identity(ships(self.result, fleet).get(slot), self.result) != current[slot]]
             if invalid:
-                self.delay('全舰队扫描后毕业舰船身份无法唯一确认，保留读数，不执行换船')
+                self.delay(
+                    '全舰队扫描后毕业舰船身份无法唯一确认，保留读数，不执行换船',
+                    'After a full fleet scan the graduated ship is not uniquely identified. The reading is kept and no swap will run.',
+                )
             # 首次局部读取不足以排除其他舰队的同名船；完整扫描确认后才持久标记毕业。
             for slot in ready:
                 record = self.saved['records'][current[slot]]
@@ -269,7 +292,10 @@ class TrainingSession:
                         job = self.favourite_job(fleet, slot, current[slot],
                                                  reserved=[job['incoming'] for _, job in jobs])
                     if job is None:
-                        self.delay(f'第{fleet}舰队{slot}位已培养完成，但没有合适候补，延迟当前任务')
+                        self.delay(
+                            f'第{fleet}舰队{slot}位已培养完成，但没有合适候补，延迟当前任务',
+                            f'Fleet {fleet} slot {slot} has finished training, but there is no suitable replacement. The current task is postponed.',
+                        )
                     jobs.append((key, job))
             if not jobs:
                 continue
@@ -400,7 +426,11 @@ def recover_reading(runner, mode):
         FleetTrainingReader(manager).recover_page()
 
 
-@notify_failure('培养换船失败', '本轮培养检查或换船未完成，保留原有恢复处理。')
+@notify_failure(
+    '培养换船失败',
+    '本轮培养检查或换船未完成，保留原有恢复处理。',
+    push_detail='This training check or swap did not finish. Existing recovery still applies.',
+)
 def training_only(runner, battle, mode):
     """仅培养调度也实读选船页舰名与心情；达标才执行同号互换。
 

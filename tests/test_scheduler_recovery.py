@@ -38,6 +38,12 @@ class TestSchedulerRecovery(unittest.TestCase):
         self.enterContext(patch('module.base.backup.backup'))
         self.enterContext(patch('module.runtime.preview.set_task'))
         self.enterContext(patch.dict('os.environ', {'ALAS_DEBUG_SERVER': '0'}))
+        # OnePush copy follows Deploy.Webui.Language. Pin zh-CN so these
+        # assertions do not follow this machine's deploy file.
+        self.enterContext(patch('alas.resolve_notify_language', return_value='zh-CN'))
+        self.enterContext(patch(
+            'module.notify.push_text.resolve_notify_language', return_value='zh-CN',
+        ))
 
     def make_script(self, *, strict=False, sensitive=False):
         script = AzurLaneAutoScript('test')
@@ -201,7 +207,8 @@ class TestSchedulerRecovery(unittest.TestCase):
     def test_sensitive_failure_notifications_are_preserved_when_recovery_is_disabled(self):
         script = self.make_script(strict=True, sensitive=True)
         script.config.Error_HandleError = False
-        script.commission.side_effect = EmulatorNotRunningError('设备离线')
+        # 游戏或模拟器已经不在时不按敏感任务停机，这里用仍会停机的故障保住通知。
+        script.commission.side_effect = GameStuckError('画面卡住')
 
         with self.assertRaises(SystemExit) as caught:
             self.run_tasks(script, ['Commission'])
@@ -339,11 +346,20 @@ class TestSchedulerRecovery(unittest.TestCase):
                 with self.subTest(error=error_type.__name__, strict=strict, sensitive=sensitive):
                     script = self.make_script(strict=strict, sensitive=sensitive)
                     script.opsi_cross_month = Mock(side_effect=error_type('测试异常'))
-                    if strict and sensitive:
+                    # 进程已经丢了时仍走重启恢复，不按敏感任务停机。
+                    process_gone = issubclass(
+                        error_type, (GameNotRunningError, EmulatorNotRunningError),
+                    )
+                    if strict and sensitive and not process_gone:
                         with self.assertRaises(SystemExit) as caught:
                             script.run('opsi_cross_month')
                         self.assertEqual(caught.exception.code, 1)
                         script.config.task_call.assert_not_called()
+                        script._try_restart_emulator.assert_not_called()
+                    elif sensitive and not process_gone:
+                        self.assertEqual(script.run('opsi_cross_month'), 'recoverable')
+                        script.config.task_call.assert_not_called()
+                        script.config.task_delay.assert_called_once_with(success=False)
                         script._try_restart_emulator.assert_not_called()
                     else:
                         self.assertEqual(script.run('opsi_cross_month'), 'recoverable')
@@ -764,7 +780,9 @@ class TestSchedulerRecovery(unittest.TestCase):
         from module.log_res import LogRes
         from module.scheduler.store import ProgramStore
 
-        directory = Path(self.enterContext(TemporaryDirectory())) / 'config'
+        directory = Path(self.enterContext(
+            TemporaryDirectory(ignore_cleanup_errors=True)
+        )) / 'config'
         store = ProgramStore(directory)
         store.database.ensure_ready()
         profile = directory / 'testpilot.json'
@@ -777,17 +795,16 @@ class TestSchedulerRecovery(unittest.TestCase):
         recorder = LogRes(script.config)
         script.main = lambda: setattr(recorder, 'Oil', 456)
 
+        # 资源观测已改为排队写入。持有写锁时主线仍应完成，且不把同步 observe 的忙等警告当成失败。
         with patch('module.config.utils.filepath_config', return_value=profile), \
                 patch('module.statistics.resource_flow.observe') as ledger, \
                 patch.object(LogRes, '_record_all_resource_snapshot') as snapshot, \
-                self.assertLogs('alas', level='WARNING') as logs, store.database.transaction():
+                store.database.transaction():
             self.assertIs(script.run('main'), True)
 
-        self.assertIn('实例=testpilot 资源=Oil 来源=Main 错误=SQLITE_BUSY', '\n'.join(logs.output))
         self.assertEqual(456, script.config.modified['Dashboard.Oil.Value'])
-        self.assertEqual({}, store.observations('testpilot'))
         ledger.assert_not_called()
-        snapshot.assert_not_called()
+        snapshot.assert_called_once()
         script.config.task_call.assert_not_called()
         script._try_restart_emulator.assert_not_called()
         self.assertEqual({}, script.task_restart_record)
@@ -807,6 +824,11 @@ class TestSchedulerRecovery(unittest.TestCase):
                         script._try_restart_emulator.assert_not_called()
                         script.config.task_call.assert_not_called()
                         script.config.task_delay.assert_not_called()
+                    elif sensitive:
+                        self.run_tasks(script, ['OpsiCrossMonth'])
+                        script._try_restart_emulator.assert_not_called()
+                        script.config.task_call.assert_not_called()
+                        script.config.task_delay.assert_called_once_with(success=False)
                     else:
                         self.run_tasks(script, ['OpsiCrossMonth'])
                         script._try_restart_emulator.assert_called_once_with()

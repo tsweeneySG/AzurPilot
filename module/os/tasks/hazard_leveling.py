@@ -17,6 +17,7 @@ from module.config.time_source import now as current_time
 from module.equipment.assets import EQUIPMENT_OPEN
 from module.exception import MapDetectionError, ScriptError
 from module.logger import logger
+from module.notify.push_text import onepush_text
 from module.os.assets import FLEET_FLAGSHIP
 from module.os.map import OSMap
 from module.os.ship_exp import ship_info_get_level_exp
@@ -60,9 +61,17 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             )
             if not _previous_ap_insufficient:
                 _previous_ap_insufficient = True
+                en_title, en_body = onepush_text(
+                    'hazard_ap_low',
+                    instance=getattr(self.config, 'config_name', 'AzurPilot'),
+                    total_ap=self._action_point_total,
+                    reserve=min_reserve,
+                )
                 self.notify_push(
                     title="[AzurPilot info] 侵蚀 1 - 行动力低于最低保留",
                     content=f"总行动力 {self._action_point_total} 低于最低保留 {min_reserve}，已推迟任务",
+                    onepush_title=en_title,
+                    onepush_content=en_body,
                 )
             else:
                 logger.info("[大世界-侵蚀1练级] 上次检查行动力低于最低保留，跳过推送通知")
@@ -358,9 +367,19 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             report = self._format_check_report(
                 None, target_level, self.config.OpsiFleet_Fleet, error_msg=error_msg
             )
+            en_report = self._format_check_report(
+                None, target_level, self.config.OpsiFleet_Fleet, error_msg=error_msg, english=True
+            )
+            en_title, en_body = onepush_text(
+                'exp_report_failed',
+                instance=self.config.config_name,
+                report=en_report,
+            )
             self.notify_push(
                 title="舰船经验检测失败",
                 content=f"<{self.config.config_name}>\n\n{report}",
+                onepush_title=en_title,
+                onepush_content=en_body,
             )
             self.config.OpsiCheckLeveling_LastRun = current_time().replace(microsecond=0)
             logger.info("[大世界-侵蚀1练级] 检测失败，下次检测时间设为24小时后")
@@ -392,12 +411,22 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
         except Exception as e:
             logger.warning(f"[大世界-侵蚀1练级] 保存舰船经验数据失败: {e}")
 
+        report_positions = custom_positions if enable_custom_check else None
         report = self._format_check_report(
-            ships, target_level, self.config.OpsiFleet_Fleet, custom_positions=custom_positions if enable_custom_check else None
+            ships, target_level, self.config.OpsiFleet_Fleet, custom_positions=report_positions
+        )
+        en_report = self._format_check_report(
+            ships, target_level, self.config.OpsiFleet_Fleet,
+            custom_positions=report_positions, english=True,
+        )
+        en_title, en_body = onepush_text(
+            'exp_report', instance=self.config.config_name, report=en_report,
         )
         self.notify_push(
             title="舰船经验检测报告",
             content=f"<{self.config.config_name}>\n\n{report}",
+            onepush_title=en_title,
+            onepush_content=en_body,
         )
 
         if enable_custom_check and custom_positions:
@@ -413,9 +442,17 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
                 logger.info(
                     f"舰队 {self.config.OpsiFleet_Fleet} 的所有舰船均已满经验（等级 {target_level} 或更高）"
                 )
+                en_title, en_body = onepush_text(
+                    'leveling_passed',
+                    instance=self.config.config_name,
+                    task=self.config.task,
+                    level=target_level,
+                )
                 self.notify_push(
                     title="练级检查通过",
                     content=f"<{self.config.config_name}> {self.config.task} 已达到等级限制 {target_level}。",
+                    onepush_title=en_title,
+                    onepush_content=en_body,
                 )
                 
                 if self.config.OpsiFleetAutoChange_Enable:
@@ -459,7 +496,7 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
         logger.info(f"[大世界-侵蚀1练级] 自动配队前置条件满足: 启用自定义检测，舰位 {custom_positions}")
         return True
 
-    def _format_check_report(self, ship_data_list, target_level, fleet_index, error_msg=None, custom_positions=None):
+    def _format_check_report(self, ship_data_list, target_level, fleet_index, error_msg=None, custom_positions=None, english=False):
         """格式化练级经验检测报告，用于推送通知。
 
         Args:
@@ -468,24 +505,36 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             fleet_index (int): 待检测的舰队索引。
             error_msg (str | None): 错误描述信息，成功时为 None。
             custom_positions (list[int] | None): 自定义舰位列表，为 None 时展示全部舰位。
+            english (bool): True 时输出英文，供 en-US 的 OnePush 使用。启动器仍用中文。
 
         Returns:
             str: 格式化后的排版报告文本。
         """
         lines = []
-        lines.append("【舰船经验检测报告】")
+        lines.append("[Ship EXP report]" if english else "【舰船经验检测报告】")
         lines.append("")
         
         if error_msg:
-            lines.append("检测状态: 失败")
-            lines.append(f"错误信息: {error_msg}")
+            if english:
+                lines.append("Status: failed")
+                lines.append(f"Error: {error_msg}")
+            else:
+                lines.append("检测状态: 失败")
+                lines.append(f"错误信息: {error_msg}")
             return "\n".join(lines)
         
-        lines.append("检测状态: 成功")
-        lines.append(f"检测舰队: 第 {fleet_index} 舰队")
-        lines.append(f"目标等级: Lv.{target_level}")
-        if custom_positions:
-            lines.append(f"检测舰位: {', '.join(map(str, custom_positions))}")
+        if english:
+            lines.append("Status: ok")
+            lines.append(f"Fleet: {fleet_index}")
+            lines.append(f"Target level: Lv.{target_level}")
+            if custom_positions:
+                lines.append(f"Slots: {', '.join(map(str, custom_positions))}")
+        else:
+            lines.append("检测状态: 成功")
+            lines.append(f"检测舰队: 第 {fleet_index} 舰队")
+            lines.append(f"目标等级: Lv.{target_level}")
+            if custom_positions:
+                lines.append(f"检测舰位: {', '.join(map(str, custom_positions))}")
         lines.append("")
         
         target_exp = LIST_SHIP_EXP[target_level - 1] if 1 <= target_level <= 125 else 0
@@ -516,8 +565,8 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
                 progress_str = "100%"
             
             if total_exp >= target_exp:
-                status = "已满"
-                time_str = "0分钟"
+                status = "full" if english else "已满"
+                time_str = "0m" if english else "0分钟"
             else:
                 status = progress_str
                 exp_needed = target_exp - total_exp
@@ -526,27 +575,45 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
                     time_seconds = hours_needed * 3600
                     hours = int(time_seconds // 3600)
                     minutes = int((time_seconds % 3600) // 60)
-                    if hours > 0:
+                    if english:
+                        time_str = f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m"
+                    elif hours > 0:
                         time_str = f"{hours}小时{minutes}分钟"
                     else:
                         time_str = f"{minutes}分钟"
                 else:
-                    time_str = "未知"
+                    time_str = "unknown" if english else "未知"
             
-            lines.append(f"舰位{position}: Lv.{level} | 经验：{current_exp:,} | 进度：{status} │ 预计时间：{time_str}")
+            if english:
+                lines.append(
+                    f"Slot {position}: Lv.{level} | EXP: {current_exp:,} | "
+                    f"progress: {status} | ETA: {time_str}"
+                )
+            else:
+                lines.append(f"舰位{position}: Lv.{level} | 经验：{current_exp:,} | 进度：{status} │ 预计时间：{time_str}")
             lines.append("")
         
         all_full = all(ship.get('total_exp', 0) >= target_exp for ship in ships_to_report)
         if all_full:
-            if custom_positions:
-                lines.append(f"★ 指定舰位 {', '.join(map(str, custom_positions))} 已满经验！")
+            slots = ', '.join(map(str, custom_positions)) if custom_positions else ''
+            if english:
+                if custom_positions:
+                    lines.append(f"* Slots {slots} are at the EXP target.")
+                else:
+                    lines.append("* Every ship is at the EXP target.")
+            elif custom_positions:
+                lines.append(f"★ 指定舰位 {slots} 已满经验！")
             else:
                 lines.append("★ 所有舰船已满经验！")
         else:
             not_full = [s for s in ships_to_report if s.get('total_exp', 0) < target_exp]
-            lines.append(f"未满经验舰位: {len(not_full)} 艘")
+            if english:
+                lines.append(f"Slots still short of the target: {len(not_full)}")
+            else:
+                lines.append(f"未满经验舰位: {len(not_full)} 艘")
         
-        lines.append(f"检测时间: {current_time().strftime('%Y-%m-%d %H:%M:%S')}")
+        checked_at = current_time().strftime('%Y-%m-%d %H:%M:%S')
+        lines.append(f"Checked: {checked_at}" if english else f"检测时间: {checked_at}")
         
         return "\n".join(lines)
 
@@ -814,9 +881,17 @@ class OpsiHazard1Leveling(CoinTaskMixin, OSMap):
             logger.info(
                 f"所有自定义舰位均已满经验: {', '.join(positions_full)}"
             )
+            en_title, en_body = onepush_text(
+                'custom_leveling_passed',
+                instance=self.config.config_name,
+                positions=', '.join(positions_full),
+                level=target_level,
+            )
             self.notify_push(
                 title="自定义舰位练级检查通过",
                 content=f"<{self.config.config_name}> 自定义舰位 {', '.join(positions_full)} 已达到等级限制 {target_level}。",
+                onepush_title=en_title,
+                onepush_content=en_body,
             )
             
             if self.config.OpsiFleetAutoChange_Enable:

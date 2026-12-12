@@ -43,7 +43,11 @@ def rest_fleet(config, replaced):
     return next((active[role] for role in roles if active.get(role) in replaced), None)
 
 
-@notify_failure('后宅安排失败', '换船后未能完成后宅安排，保留原有异常处理。')
+@notify_failure(
+    '后宅安排失败',
+    '换船后未能完成后宅安排，保留原有异常处理。',
+    push_detail='Dorm arrange did not finish after the swap. Existing error handling still applies.',
+)
 def rest_after_rotation(manager, replaced, *, committed=False):
     """换船与换装结束后才提交编队并安排后宅；关闭时不增加游戏操作。"""
     fleet = rest_fleet(manager.config, replaced)
@@ -370,7 +374,11 @@ class FleetRotationDorm(Dock):
                 continue
         self.ui_ensure(page_main)
 
-    @notify_failure('后宅安排失败', '本轮后宅安排或退出未完成，保留原有异常处理。')
+    @notify_failure(
+        '后宅安排失败',
+        '本轮后宅安排或退出未完成，保留原有异常处理。',
+        push_detail='This dorm arrange or exit did not finish. Existing error handling still applies.',
+    )
     def run(self, fleet):
         """后宅安排不可用时跳过，保留已完成的换船和换装，继续原任务。
 
@@ -383,8 +391,15 @@ class FleetRotationDorm(Dock):
         except DormArrangeError as exc:
             logger.warning(f'换船休息已跳过，继续原任务：{exc}')
             self._leave()
-            notify_event(self.config, '后宅安排失败',
-                         f'第{fleet}舰队：{exc}\n已跳过本次后宅安排，保留已完成的换船和换装，继续原任务。')
+            notify_event(
+                self.config, '后宅安排失败',
+                f'第{fleet}舰队：{exc}\n已跳过本次后宅安排，保留已完成的换船和换装，继续原任务。',
+                push_content=(
+                    f'Fleet {fleet}: {exc}\n'
+                    f'Skipped dorm arrange this time. Completed swaps and gear changes are kept. '
+                    f'The original task continues.'
+                ),
+            )
             return False
         self._leave()
         return True

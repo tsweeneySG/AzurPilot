@@ -18,10 +18,15 @@ from module.statistics.daily_summary_store import (
     DailySummaryStore,
     get_daily_summary_store,
 )
-from module.statistics.daily_summary_text import DAILY_SUMMARY_SYSTEM_PROMPT
+from module.notify.push_text import onepush_uses_english
+from module.statistics.daily_summary_text import (
+    DAILY_SUMMARY_SYSTEM_PROMPT,
+    DAILY_SUMMARY_SYSTEM_PROMPT_EN,
+)
 
 
 DAILY_SUMMARY_TITLE = 'AzurPilot <{config_name}> 每日总结'
+DAILY_SUMMARY_TITLE_EN = 'AzurPilot <{config_name}> daily summary'
 DAILY_SUMMARY_TRIGGER_GRACE = timedelta(minutes=5)
 
 SERVER_TIMEZONE_LABELS = {
@@ -44,6 +49,54 @@ RESOURCE_LABELS = {
     'YellowCoin': '作战补给凭证',
     'PurpleCoin': '特别兑换凭证',
 }
+RESOURCE_LABELS_EN = {
+    'Oil': 'oil',
+    'Coin': 'coins',
+    'Gem': 'gems',
+    'Pt': 'event points',
+    'Cube': 'cubes',
+    'Core': 'cores',
+    'Medal': 'medals',
+    'Merit': 'merit',
+    'GuildCoin': 'guild coins',
+    'ActionPoint': 'action points',
+    'YellowCoin': 'operation supply coins',
+    'PurpleCoin': 'special exchange tokens',
+}
+_QUALITY_EN = {
+    '仅统计可精确归属到本周期的带时间戳数据。':
+        'Only timestamped data that belongs to this period is counted.',
+    '任务运行记录未采集': 'Task run records were not collected',
+    '任务运行记录未完整覆盖本周期': 'Task run records do not fully cover this period',
+    '资源快照未采集': 'Resource snapshots were not collected',
+    '部分资源缺少窗口首末快照，未计算变化。':
+        'Some resources lack a start or end snapshot, so the change was not calculated.',
+    '资源变化未采集': 'Resource changes were not collected',
+    '委托收益未完整采集': 'Commission income was not fully collected',
+    '委托收益未采集': 'Commission income was not collected',
+    '侵蚀1专项未完整采集': 'Corrosion 1 stats were not fully collected',
+    '侵蚀1专项未采集': 'Corrosion 1 stats were not collected',
+}
+
+
+def _push_phrase(text):
+    """en-US 的日报事实用英文标签，其它语言保持原文。"""
+    if onepush_uses_english():
+        return _QUALITY_EN.get(text, text)
+    return text
+
+
+def daily_summary_system_prompt():
+    """当前 OnePush 语言对应的日报系统提示。"""
+    if onepush_uses_english():
+        return DAILY_SUMMARY_SYSTEM_PROMPT_EN
+    return DAILY_SUMMARY_SYSTEM_PROMPT
+
+
+def daily_summary_title(config_name):
+    """当前 OnePush 语言对应的日报标题。"""
+    template = DAILY_SUMMARY_TITLE_EN if onepush_uses_english() else DAILY_SUMMARY_TITLE
+    return template.format(config_name=config_name)
 
 
 def parse_daily_summary_trigger(value: Any) -> tuple[int, int] | None:
@@ -374,7 +427,8 @@ class DailySummaryService:
         发给模型的时间则转换回游戏服务器时区，避免正文误报跨时区的本机边界。
         """
         quality_unavailable: list[str] = []
-        quality_warnings = ['仅统计可精确归属到本周期的带时间戳数据。']
+        quality_warnings = [_push_phrase('仅统计可精确归属到本周期的带时间戳数据。')]
+        labels = RESOURCE_LABELS_EN if onepush_uses_english() else RESOURCE_LABELS
         server_offset = server_time_offset_for(server, window_end)
         report_start = window_start - server_offset
         report_end = window_end - server_offset
@@ -394,9 +448,9 @@ class DailySummaryService:
                 'duration_seconds': None,
                 'task_breakdown': [],
             }
-            quality_unavailable.append('任务运行记录未采集')
+            quality_unavailable.append(_push_phrase('任务运行记录未采集'))
         if not automation.get('available'):
-            quality_unavailable.append('任务运行记录未完整覆盖本周期')
+            quality_unavailable.append(_push_phrase('任务运行记录未完整覆盖本周期'))
 
         try:
             from module.statistics.resource_stats import get_resource_interval_summary
@@ -408,20 +462,20 @@ class DailySummaryService:
             for key, item in resource_result.get('resources', {}).items():
                 resources.append({
                     'key': key,
-                    'label': RESOURCE_LABELS.get(key, key),
+                    'label': labels.get(key, key),
                     **item,
                 })
             if not any(
                 item.get('baseline_known') or item.get('end_known')
                 for item in resources
             ):
-                quality_unavailable.append('资源快照未采集')
+                quality_unavailable.append(_push_phrase('资源快照未采集'))
             elif any(item.get('delta') is None for item in resources):
-                quality_warnings.append('部分资源缺少窗口首末快照，未计算变化。')
+                quality_warnings.append(_push_phrase('部分资源缺少窗口首末快照，未计算变化。'))
         except Exception as error:
             logger.warning(f'[日报] 读取资源摘要失败: {type(error).__name__}')
             resources = []
-            quality_unavailable.append('资源变化未采集')
+            quality_unavailable.append(_push_phrase('资源变化未采集'))
 
         try:
             from module.statistics.commission_income_stats import (
@@ -432,18 +486,18 @@ class DailySummaryService:
                 self.instance, window_start, window_end
             )
             if not commission.get('available'):
-                quality_unavailable.append('委托收益未完整采集')
+                quality_unavailable.append(_push_phrase('委托收益未完整采集'))
         except Exception as error:
             logger.warning(f'[日报] 读取委托收益失败: {type(error).__name__}')
             commission = {'available': False, 'settled_count': None, 'items': {}}
-            quality_unavailable.append('委托收益未采集')
+            quality_unavailable.append(_push_phrase('委托收益未采集'))
 
         try:
             from module.statistics.ship_exp_stats import get_cl1_interval_summary
 
             cl1 = get_cl1_interval_summary(self.instance, window_start, window_end)
             if not cl1.get('available'):
-                quality_unavailable.append('侵蚀1专项未完整采集')
+                quality_unavailable.append(_push_phrase('侵蚀1专项未完整采集'))
         except Exception as error:
             logger.warning(f'[日报] 读取侵蚀1统计失败: {type(error).__name__}')
             cl1 = {
@@ -452,13 +506,13 @@ class DailySummaryService:
                 'estimated_exp': None,
                 'duration_seconds': None,
             }
-            quality_unavailable.append('侵蚀1专项未采集')
+            quality_unavailable.append(_push_phrase('侵蚀1专项未采集'))
 
         facts = {
             'schema_version': 1,
             'window': {
                 # 实例名可能由用户自定义；模型仅需知道这是当前实例，无需接收原文。
-                'instance': '当前实例',
+                'instance': 'current instance' if onepush_uses_english() else '当前实例',
                 'server': server,
                 'server_timezone': SERVER_TIMEZONE_LABELS.get(server, 'UTC+08:00'),
                 'start': report_start,
@@ -495,7 +549,7 @@ class DailySummaryService:
                 response = client.chat.completions.create(
                     model=request['llm_model'],
                     messages=[
-                        {'role': 'system', 'content': DAILY_SUMMARY_SYSTEM_PROMPT},
+                        {'role': 'system', 'content': daily_summary_system_prompt()},
                         {'role': 'user', 'content': user_content},
                     ],
                     timeout=60,
@@ -521,7 +575,7 @@ class DailySummaryService:
         """复用同一份日报文本完成最多三次 OnePush 推送。"""
         from module.notify import handle_notify
 
-        title = DAILY_SUMMARY_TITLE.format(config_name=self.instance)
+        title = daily_summary_title(self.instance)
         for attempt in range(1, DAILY_SUMMARY_NOTIFY_ATTEMPTS + 1):
             try:
                 logger.info(f'[日报] 发送 OnePush（第 {attempt} 次）')

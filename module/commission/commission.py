@@ -1826,6 +1826,7 @@ class RewardCommission(Dock, UI, InfoHandler):
                 reward_stats = cl1_db.get_commission_reward_stats(instance)
             gem_count = merged_items.get("Gem", 0)
             tracked = []
+            reward_extra_en = ''
             if gem_count > 0:
                 text = f'本次获得钻石 * {gem_count}'
                 if reward_stats:
@@ -1833,6 +1834,11 @@ class RewardCommission(Dock, UI, InfoHandler):
                         f'\n\n今日累计: {reward_stats["today"].get("Gem", 0)}'
                         f'\n本周累计: {reward_stats["week"].get("Gem", 0)}'
                         f'\n本月累计: {reward_stats["month"].get("Gem", 0)}'
+                    )
+                    reward_extra_en = (
+                        f'\n\nToday: {reward_stats["today"].get("Gem", 0)}'
+                        f'\nThis week: {reward_stats["week"].get("Gem", 0)}'
+                        f'\nThis month: {reward_stats["month"].get("Gem", 0)}'
                     )
                 tracked.append(text)
             if tracked:
@@ -1842,14 +1848,19 @@ class RewardCommission(Dock, UI, InfoHandler):
                 title = f"AzurPilot <{instance}> 委托获得奖励喵！"
                 webui_title = f"AzurPilot <{instance}> 委托获得奖励喵！"
                 if gem_count >= 50:
+                    message_id = 'commission_reward_huge'
                     title = f"AzurPilot <{instance}> 大成功！！！委托获得顶级奖励喵！"
                     webui_title = f"AzurPilot <{instance}> 大成功！！！委托获得顶级奖励喵！"
 
                 elif gem_count > 0:
+                    message_id = 'commission_reward_top'
                     title = f"AzurPilot <{instance}> 委托获得顶级奖励喵！"
                     webui_title = f"AzurPilot <{instance}> 委托获得顶级奖励喵！"
+                else:
+                    message_id = 'commission_reward'
 
-                # 附加钻石委托分时长统计
+                # 附加钻石委托分时长统计。启动器继续用中文，OnePush 在 en-US 下用英文。
+                stats_en = ''
                 if gem_count > 0 and self.config.Commission_GemStatistics:
                     try:
                         gem_stats = cl1_db.get_gem_commission_stats(
@@ -1862,14 +1873,30 @@ class RewardCommission(Dock, UI, InfoHandler):
                             gem_entries,
                             self.config.Commission_GemStatisticsPeriod,
                         )
+                        stats_en = '\n\n' + self._format_gem_statistics(
+                            gem_stats,
+                            gem_entries,
+                            self.config.Commission_GemStatisticsPeriod,
+                            english=True,
+                        )
                         webui_msg = msg.replace('\n\n', '\n')
                     except Exception as e:
                         logger.warning(f'钻石委托统计生成失败: {e}')
 
+                from module.notify.push_text import onepush_text, onepush_uses_english
+                if onepush_uses_english():
+                    push_title, push_content = onepush_text(
+                        message_id,
+                        instance=instance,
+                        gems=gem_count,
+                        stats=reward_extra_en + stats_en,
+                    )
+                else:
+                    push_title, push_content = title, msg
                 handle_notify(
                     self.config.Error_OnePushConfig,
-                    title=title,
-                    content=msg,
+                    title=push_title,
+                    content=push_content,
                 )
 
                 notify_webui(
@@ -2301,11 +2328,12 @@ class RewardCommission(Dock, UI, InfoHandler):
             return f'{hours}小时{minutes}分钟'
         return f'{minutes}分钟'
 
-    def _get_remaining_time_str(self, finish_time_str):
+    def _get_remaining_time_str(self, finish_time_str, english=False):
         """根据 ISO 格式的完成时间字符串计算剩余时间文本。
 
         Args:
             finish_time_str (str): ISO 格式时间字符串。
+            english (bool): True 时输出英文，供 en-US 的 OnePush 使用。
 
         Returns:
             str: 格式化的剩余时间字符串。
@@ -2314,31 +2342,40 @@ class RewardCommission(Dock, UI, InfoHandler):
         remaining = finish_time - current_time()
 
         if remaining.total_seconds() <= 0:
-            return '已完成'
+            return 'done' if english else '已完成'
 
         hours, remainder = divmod(int(remaining.total_seconds()), 3600)
         minutes, _ = divmod(remainder, 60)
 
+        if english:
+            return f'{hours}h {minutes}m' if hours else f'{minutes}m'
         if hours:
             return f'{hours}小时{minutes}分钟'
         return f'{minutes}分钟'
 
-    def _get_gem_reward_str(self, duration_hour):
+    def _get_gem_reward_str(self, duration_hour, english=False):
         """根据时长小时数获取预计钻石收益描述。
 
         Args:
             duration_hour (int): 委托耗时（小时）。
+            english (bool): True 时输出英文，供 en-US 的 OnePush 使用。
 
         Returns:
             str: 收益描述文本，如 '钻石 10~20'。
         """
+        if english:
+            return {
+                2: '10-20 gems',
+                4: '25-40 gems',
+                8: '50-80 gems',
+            }.get(duration_hour, 'unknown')
         return {
             2: '钻石 10~20',
             4: '钻石 25~40',
             8: '钻石 50~80',
         }.get(duration_hour, '未知')
 
-    def _format_gem_statistics(self, stats, entries, period='month'):
+    def _format_gem_statistics(self, stats, entries, period='month', english=False):
         """格式化钻石委托统计信息，返回可直接拼接的文本。
 
         Args:
@@ -2401,18 +2438,30 @@ class RewardCommission(Dock, UI, InfoHandler):
                     f'{month_start.month}.{month_start.day}~{today.month}.{today.day}'
                 )
 
-        lines = [
-            '',
-            '━━━━━━━━━━━━',
-            f'钻石委托统计{title}',
-            '',
-        ]
-
-        commission_names = {
-            2: 'BIW/NYB要员护卫',
-            4: 'BIW/NYB度假护卫',
-            8: 'BIW/NYB巡视护卫',
-        }
+        if english:
+            lines = [
+                '',
+                '━━━━━━━━━━━━',
+                f'Gem commissions {title}',
+                '',
+            ]
+            commission_names = {
+                2: 'VIP escort',
+                4: 'Vacation escort',
+                8: 'Patrol escort',
+            }
+        else:
+            lines = [
+                '',
+                '━━━━━━━━━━━━',
+                f'钻石委托统计{title}',
+                '',
+            ]
+            commission_names = {
+                2: 'BIW/NYB要员护卫',
+                4: 'BIW/NYB度假护卫',
+                8: 'BIW/NYB巡视护卫',
+            }
 
         total_count = 0
         total_success = 0
@@ -2431,13 +2480,22 @@ class RewardCommission(Dock, UI, InfoHandler):
                 else 0
             )
 
-            lines.extend([
-                f'{commission_names[hour]}（{hour}小时）',
-                f'成功：{item["success"]} / {item["count"]}（{item["rate"]:.1f}%）',
-                f'累计：{item["reward"]}',
-                f'平均：{avg_reward:.1f}/次成功',
-                '',
-            ])
+            if english:
+                lines.extend([
+                    f'{commission_names[hour]} ({hour}h)',
+                    f'Success: {item["success"]} / {item["count"]} ({item["rate"]:.1f}%)',
+                    f'Total: {item["reward"]}',
+                    f'Average: {avg_reward:.1f} per success',
+                    '',
+                ])
+            else:
+                lines.extend([
+                    f'{commission_names[hour]}（{hour}小时）',
+                    f'成功：{item["success"]} / {item["count"]}（{item["rate"]:.1f}%）',
+                    f'累计：{item["reward"]}',
+                    f'平均：{avg_reward:.1f}/次成功',
+                    '',
+                ])
 
         total_rate = (
             total_success * 100 / total_count
@@ -2451,13 +2509,22 @@ class RewardCommission(Dock, UI, InfoHandler):
             else 0
         )
 
-        lines.extend([
-            '━━━━━━━━━━━━',
-            '总计',
-            f'成功：{total_success} / {total_count}（{total_rate:.1f}%）',
-            f'累计：{total_reward}',
-            f'平均：{avg_total:.1f}/次成功',
-        ])
+        if english:
+            lines.extend([
+                '━━━━━━━━━━━━',
+                'Total',
+                f'Success: {total_success} / {total_count} ({total_rate:.1f}%)',
+                f'Total: {total_reward}',
+                f'Average: {avg_total:.1f} per success',
+            ])
+        else:
+            lines.extend([
+                '━━━━━━━━━━━━',
+                '总计',
+                f'成功：{total_success} / {total_count}（{total_rate:.1f}%）',
+                f'累计：{total_reward}',
+                f'平均：{avg_total:.1f}/次成功',
+            ])
 
         return '\n'.join(lines)
 
@@ -2500,11 +2567,29 @@ class RewardCommission(Dock, UI, InfoHandler):
             f'预计收益：{self._get_gem_reward_str(c["duration"])}'
             for idx, c in enumerate(db_commissions, 1)
         )
+        content_en = 'Running gem commissions\n'
+        content_en += '\n\n'.join(
+            f'{idx}. {c["name"]}\n'
+            f'Accepted: {datetime.fromisoformat(c["create_time"]):%Y-%m-%d %H:%M:%S}\n'
+            f'Expected finish: {datetime.fromisoformat(c["finish_time"]):%Y-%m-%d %H:%M:%S}\n'
+            f'Time left: {self._get_remaining_time_str(c["finish_time"], english=True)}\n'
+            f'Expected reward: {self._get_gem_reward_str(c["duration"], english=True)}'
+            for idx, c in enumerate(db_commissions, 1)
+        )
 
+        from module.notify.push_text import onepush_text, onepush_uses_english
+        if onepush_uses_english():
+            push_title, push_content = onepush_text(
+                'gem_commission_started', instance=instance, body=content_en,
+            )
+        else:
+            push_title, push_content = (
+                f'AzurPilot <{instance}> 新的钻石委托开始执行', content,
+            )
         handle_notify(
             self.config.Error_OnePushConfig,
-            title=f'AzurPilot <{instance}> 新的钻石委托开始执行',
-            content=content,
+            title=push_title,
+            content=push_content,
         )
 
         notify_webui(

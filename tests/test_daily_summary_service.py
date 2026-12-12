@@ -58,6 +58,11 @@ class TestDailySummaryService(unittest.TestCase):
         clock = patch('module.statistics.daily_summary_store.datetime', wraps=datetime)
         clock.start().now.return_value = datetime(2026, 8, 22, 0, 10, 2)
         self.addCleanup(clock.stop)
+        # 中文断言不跟随这台机器的 deploy.yaml。英文路径在单独用例里打开。
+        self.enterContext(patch(
+            'module.statistics.daily_summary.onepush_uses_english',
+            return_value=False,
+        ))
 
     def tearDown(self):
         self.temporary_directory.cleanup()
@@ -224,11 +229,55 @@ class TestDailySummaryService(unittest.TestCase):
             )
 
         self.assertEqual('石油', facts['resources'][0]['label'])
+        self.assertEqual('当前实例', facts['window']['instance'])
         self.assertEqual(20, facts['resources'][0]['delta'])
         self.assertTrue(facts['commission']['available'])
         self.assertNotIn('alpha', str(facts))
         self.assertNotIn('Error_LlmApiKey', str(facts))
         self.assertNotIn('OnePush', str(facts))
+
+    def test_english_facts_and_title_do_not_follow_the_machine_language(self):
+        resource_result = {
+            'resources': {
+                'Oil': {
+                    'start': 100, 'end': 120, 'delta': 20,
+                    'baseline_known': True, 'end_known': True,
+                },
+                'ActionPoint': {
+                    'start': 1, 'end': 2, 'delta': 1,
+                    'baseline_known': True, 'end_known': True,
+                },
+            }
+        }
+        with (
+            patch('module.statistics.daily_summary.onepush_uses_english', return_value=True),
+            patch(
+                'module.statistics.resource_stats.get_resource_interval_summary',
+                return_value=resource_result,
+            ),
+            patch(
+                'module.statistics.commission_income_stats.get_commission_income_interval_summary',
+                return_value={'available': False},
+            ),
+            patch(
+                'module.statistics.ship_exp_stats.get_cl1_interval_summary',
+                return_value={'available': False},
+            ),
+            patch.object(self.store, 'get_task_summary', return_value={'available': False}),
+        ):
+            facts = self.service.build_facts(
+                server='en', window_start=self.start, window_end=self.end,
+            )
+            title = daily_summary.daily_summary_title('alpha')
+            prompt = daily_summary.daily_summary_system_prompt()
+        labels = {item['key']: item['label'] for item in facts['resources']}
+        self.assertEqual('oil', labels['Oil'])
+        self.assertEqual('action points', labels['ActionPoint'])
+        self.assertEqual('current instance', facts['window']['instance'])
+        self.assertIn('Task run records do not fully cover this period', facts['data_quality']['unavailable'])
+        self.assertIn('Corrosion 1 stats were not fully collected', facts['data_quality']['unavailable'])
+        self.assertEqual('AzurPilot <alpha> daily summary', title)
+        self.assertIn('Do not guess', prompt)
 
     def test_facts_display_the_game_server_window(self):
         with (

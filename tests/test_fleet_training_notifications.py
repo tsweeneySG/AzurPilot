@@ -28,6 +28,14 @@ class FleetTrainingNotificationTests(unittest.TestCase):
                                 side_effect=lambda task: self.queue.append(task)))
         self.remote = self.enterContext(patch('module.campaign.fleet_training_notify.handle_notify', return_value=True))
         self.local = self.enterContext(patch('module.campaign.fleet_training_notify.notify_webui', return_value=True))
+        # 断言固定看英文 OnePush，不跟随这台机器的 deploy.yaml。
+        self.enterContext(patch(
+            'module.campaign.fleet_training_notify.onepush_uses_english',
+            return_value=True,
+        ))
+
+    def local_events(self):
+        return [call.kwargs for call in self.local.call_args_list]
 
     def enable(self):
         current = self.case.service.get('testpilot')
@@ -54,7 +62,10 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         self.remote.assert_called_once()
         self.assertEqual('provider: weworkbot\nkey: testing-secret', self.remote.call_args.args[0])
         self.assertIn('本次等级119', events[0]['content'])
-        self.assertIn('培养检查结果', events[0]['title'])
+        self.assertIn('Training check', events[0]['title'])
+        local = self.local_events()
+        self.assertIn('培养检查结果', local[0]['title'])
+        self.assertIn('本次等级119', local[0]['content'])
 
     def test_onepush_failure_is_logged_without_credentials_and_launcher_is_still_attempted(self):
         self.enable()
@@ -86,8 +97,10 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(1, len(events))
-        self.assertIn('培养检查结果', events[0]['title'])
-        self.assertIn('等级80', events[0]['content'])
+        self.assertIn('Training check', events[0]['title'])
+        self.assertIn('level 80', events[0]['content'])
+        self.assertIn('培养检查结果', self.local_events()[0]['title'])
+        self.assertIn('等级80', self.local_events()[0]['content'])
         self.case.manager.rotate_slot.assert_not_called()
         self.assertEqual([(1, [4], {'level': 120})], self.case.read_calls)
 
@@ -97,18 +110,24 @@ class FleetTrainingNotificationTests(unittest.TestCase):
                 self.case.configure(mood=mood)
                 self.enable()
                 self.remote.reset_mock()
+                self.local.reset_mock()
                 old, incoming = self.case.names[1, 4], self.case.names[3, 4]
                 self.case.profile[old]['level'] = 120
                 self.case.profile[incoming]['level'] = 99
                 preflight_rotation(self.case.runner, 5, 'normal')
                 events = self.drain()
                 self.assertEqual(3, len(events))
-                self.assertTrue(events[0]['title'].endswith('培养检查结果'))
-                self.assertTrue(events[1]['title'].endswith('培养目标达成'))
-                self.assertTrue(events[2]['title'].endswith('换船完成'))
-                self.assertIn(f'{old}：等级120', events[0]['content'])
-                self.assertIn(f'{old}：等级120', events[1]['content'])
-                self.assertIn(f'{incoming}：等级99', events[2]['content'])
+                self.assertTrue(events[0]['title'].endswith('Training check'))
+                self.assertTrue(events[1]['title'].endswith('Goal reached'))
+                self.assertTrue(events[2]['title'].endswith('Swap complete'))
+                self.assertIn(f'{old}: level 120', events[0]['content'])
+                self.assertIn(f'{old}: level 120', events[1]['content'])
+                self.assertIn(f'{incoming}: level 99', events[2]['content'])
+                local = self.local_events()
+                self.assertTrue(local[0]['title'].endswith('培养检查结果'))
+                self.assertTrue(local[1]['title'].endswith('培养目标达成'))
+                self.assertTrue(local[2]['title'].endswith('换船完成'))
+                self.assertIn(f'{old}：等级120', local[0]['content'])
                 self.assertIn(f'{old} → {incoming}', events[2]['content'])
                 self.assertEqual([1, 3], [fleet for fleet, _, _ in self.case.read_calls])
                 self.case.manager.run.assert_called()
@@ -120,7 +139,7 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(1, len(events))
-        self.assertIn('好感99', events[0]['content'])
+        self.assertIn('affinity 99', events[0]['content'])
         self.case.manager.rotate_slot.assert_not_called()
 
     def test_post_swap_report_uses_the_previous_read_without_checking_the_live_profile_again(self):
@@ -138,9 +157,9 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(3, len(events))
-        self.assertTrue(events[-1]['title'].endswith('换船完成'))
-        self.assertIn('好感50', events[-1]['content'])
-        self.assertIn('最近记录', events[-1]['content'])
+        self.assertTrue(events[-1]['title'].endswith('Swap complete'))
+        self.assertIn('affinity 50', events[-1]['content'])
+        self.assertIn('latest record', events[-1]['content'])
         self.assertEqual([1, 3], [fleet for fleet, _, _ in self.case.read_calls])
 
     def test_two_of_three_ships_graduate_and_reports_keep_the_third_ship_in_training(self):
@@ -155,10 +174,10 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(3, len(events))
-        self.assertIn(f'{old[2]}：等级109', events[0]['content'])
+        self.assertIn(f'{old[2]}: level 109', events[0]['content'])
         self.assertNotIn(old[2], events[1]['content'])
         for name, level in zip(incoming + [old[2]], (99, 90, 109)):
-            self.assertIn(f'{name}：等级{level}', events[2]['content'])
+            self.assertIn(f'{name}: level {level}', events[2]['content'])
         self.assertEqual([(1, [4, 5, 6]), (3, [4]), (3, [5])],
                          [(fleet, slots) for fleet, slots, _ in self.case.read_calls])
 
@@ -169,8 +188,8 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         self.case.live[3][4] = 2
         preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
-        self.assertEqual(1, sum(event['title'].endswith('换船失败') for event in events))
-        self.assertTrue(any('保留当前编队' in event['content'] for event in events))
+        self.assertEqual(1, sum(event['title'].endswith('Swap failed') for event in events))
+        self.assertTrue(any('current formation is kept' in event['content'] for event in events))
         self.case.manager.rotate_slot.assert_not_called()
 
     def test_no_candidate_reports_graduation_then_failure_without_a_fake_success(self):
@@ -181,9 +200,9 @@ class FleetTrainingNotificationTests(unittest.TestCase):
             preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(3, len(events))
-        self.assertTrue(events[-1]['title'].endswith('换船失败'))
-        self.assertIn('没有合适候补', events[-1]['content'])
-        self.assertFalse(any(event['title'].endswith('换船完成') for event in events))
+        self.assertTrue(events[-1]['title'].endswith('Swap failed'))
+        self.assertIn('no suitable replacement', events[-1]['content'])
+        self.assertFalse(any(event['title'].endswith('Swap complete') for event in events))
 
     def test_swap_error_is_reported_once_and_preserves_exception_and_pending_jobs(self):
         self.enable()
@@ -206,7 +225,7 @@ class FleetTrainingNotificationTests(unittest.TestCase):
             preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(2, len(events))
-        self.assertTrue(events[1]['title'].endswith('培养完成，已停止练级'))
+        self.assertTrue(events[1]['title'].endswith('Training complete. Leveling stopped.'))
         self.case.manager.rotate_slot.assert_not_called()
 
     def test_dorm_skip_reports_reason_and_still_leaves_and_returns_false(self):
@@ -219,7 +238,7 @@ class FleetTrainingNotificationTests(unittest.TestCase):
         dorm._leave.assert_called_once()
         events = self.drain()
         self.assertEqual(1, len(events))
-        self.assertTrue(events[0]['title'].endswith('后宅安排失败'))
+        self.assertTrue(events[0]['title'].endswith('Dorm arrange failed'))
         self.assertIn('未确认足够的后宅栏位', events[0]['content'])
 
     def test_dorm_failure_does_not_block_the_three_training_reports_or_task_navigation(self):
@@ -234,8 +253,8 @@ class FleetTrainingNotificationTests(unittest.TestCase):
             preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(4, len(events))
-        self.assertTrue(events[2]['title'].endswith('换船完成'))
-        self.assertTrue(events[3]['title'].endswith('后宅安排失败'))
+        self.assertTrue(events[2]['title'].endswith('Swap complete'))
+        self.assertTrue(events[3]['title'].endswith('Dorm arrange failed'))
         self.case.campaign.ensure_campaign_ui.assert_called_once()
         self.assertEqual({}, self.config.cross_get('FleetInfo.FleetTraining.State')['pending'])
 
@@ -254,8 +273,8 @@ class FleetTrainingNotificationTests(unittest.TestCase):
                 preflight_rotation(self.case.runner, 5, 'normal')
         events = self.drain()
         self.assertEqual(4, len(events))
-        self.assertTrue(events[2]['title'].endswith('换船完成'))
-        self.assertTrue(events[3]['title'].endswith('装备更换失败'))
+        self.assertTrue(events[2]['title'].endswith('Swap complete'))
+        self.assertTrue(events[3]['title'].endswith('Gear swap failed'))
         self.assertIn('1:4', self.config.cross_get('FleetInfo.FleetEquipment.State'))
         self.assertEqual({}, self.config.cross_get('FleetInfo.FleetTraining.State')['pending'])
 
@@ -277,7 +296,7 @@ class FleetTrainingNotificationTests(unittest.TestCase):
             handler.apply_pending()
         events = self.drain()
         self.assertEqual(1, len(events))
-        self.assertTrue(events[0]['title'].endswith('装备更换失败'))
+        self.assertTrue(events[0]['title'].endswith('Gear swap failed'))
         self.assertEqual(set(before), set(case.pending()))
 
     def test_exception_conversion_does_not_duplicate_stage_failure_notices(self):
@@ -301,4 +320,4 @@ class FleetTrainingNotificationTests(unittest.TestCase):
             Operation().outer()
         events = self.drain()
         self.assertEqual(1, len(events))
-        self.assertTrue(events[0]['title'].endswith('装备更换失败'))
+        self.assertTrue(events[0]['title'].endswith('Gear swap failed'))

@@ -216,11 +216,17 @@ class MapOperation(MultipleSorties, MysteryHandler, FleetPreparation, Retirement
         target = self.handover_conflict_delay(commission_end=commission_end)
 
         if self.config.is_task_enabled('OperationHandover'):
+            from module.notify.push_text import onepush_text
+            push_title, push_content = onepush_text(
+                'handover_conflict',
+                instance=self.config.config_name,
+                task=self.config.task.command,
+                target=target,
+            )
             handle_notify(
                 self.config.Error_OnePushConfig,
-                title=f'AzurPilot <{self.config.config_name}> 功能冲突',
-                content=f'<{self.config.config_name}> 作战委托未结束，'
-                        f'{self.config.task.command} 无法出击，已推迟到 {target}',
+                title=push_title,
+                content=push_content,
             )
         else:
             logger.warning('[功能冲突] 作战委托任务未启用，'

@@ -60,7 +60,11 @@ def mark_morale_checked(config, emotion, selected, battle, context):
 
 
 @control_interval((0.1, 0.3))
-@notify_failure('换船失败', '智能换船本轮未完成，保留原有异常恢复和待完成记录。')
+@notify_failure(
+    '换船失败',
+    '智能换船本轮未完成，保留原有异常恢复和待完成记录。',
+    push_detail='Smart swap did not finish this round. Existing recovery and pending records are kept.',
+)
 def preflight_rotation(runner, battle, mode):
     """在原有心情检查之前轮换，恢复选关页后仍走正常心情及入场流程。
 
@@ -239,7 +243,14 @@ def preflight_rotation(runner, battle, mode):
             minimum = selected_morale(readings, rule['slots'])
             if minimum is None:
                 logger.warning('培养舰位实际心情未读全，不执行换船，由心情检查决定是否等待或停止')
-                notify_event(config, '换船失败', f'第{fleet}舰队培养舰位心情未读全，本轮不执行换船，沿用原心情检查。')
+                notify_event(
+                    config, '换船失败',
+                    f'第{fleet}舰队培养舰位心情未读全，本轮不执行换船，沿用原心情检查。',
+                    push_content=(
+                        f'Fleet {fleet} training slots do not have a full mood reading. '
+                        f'This round will not swap ships and will keep the existing mood check.'
+                    ),
+                )
                 manager.finish_rotation()
                 continue
             config.cross_set_many(calibration_changes(config.data, snapshots, now()))
@@ -270,14 +281,26 @@ def preflight_rotation(runner, battle, mode):
                             replaced_fleets.add(fleet)
                             equipment_used |= equipment_enabled
                         else:
-                            notify_event(config, '换船失败',
-                                         f'第{fleet}舰队没有满足条件的候补或常用舰船，保留当前编队并沿用原心情检查。')
+                            notify_event(
+                                config, '换船失败',
+                                f'第{fleet}舰队没有满足条件的候补或常用舰船，保留当前编队并沿用原心情检查。',
+                                push_content=(
+                                    f'Fleet {fleet} has no reserve or favourite ship that meets the rules. '
+                                    f'The current formation is kept and the existing mood check still applies.'
+                                ),
+                            )
                         # 本轮逐舰位候补/常用选择结束，心情仍低则沿用原等待逻辑。
                         fresh = False
                         continue
                     logger.warning('候补队没有满足心情及对应舰位的舰船，保留当前编队并沿用原心情检查')
-                    notify_event(config, '换船失败',
-                                 f'第{fleet}舰队没有满足心情及对应舰位要求的候补，保留当前编队并沿用原心情检查。')
+                    notify_event(
+                        config, '换船失败',
+                        f'第{fleet}舰队没有满足心情及对应舰位要求的候补，保留当前编队并沿用原心情检查。',
+                        push_content=(
+                            f'Fleet {fleet} has no reserve that meets the mood and slot rules. '
+                            f'The current formation is kept and the existing mood check still applies.'
+                        ),
+                    )
                     manager.finish_rotation()
                     continue
                 logger.attr('候补队心情优先级', order)

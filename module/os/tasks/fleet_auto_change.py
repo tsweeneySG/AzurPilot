@@ -18,6 +18,7 @@ from module.config.time_source import now as current_time
 from module.equipment.assets import EQUIPMENT_OPEN
 from module.exception import ScriptError
 from module.logger import logger
+from module.notify.push_text import onepush_text
 from module.os.assets import FLEET_FLAGSHIP
 from module.os.dock_mixin import DockMixin
 from module.os.map import OSMap
@@ -209,9 +210,17 @@ class OpsiFleetAutoChange(CoinTaskMixin, DockMixin, OSMap):
         """
         try:
             positions_str = ', '.join(map(str, custom_positions))
+            en_title, en_body = onepush_text(
+                'auto_formation_done',
+                instance=self.config.config_name,
+                positions=positions_str,
+                hours=self.config.OpsiFleetAutoChange_CooldownHours,
+            )
             self.notify_push(
                 title="大世界自动配队完成",
-                content=f"<{self.config.config_name}>\n\n已更换舰位: {positions_str}\n\n自动配队冷却时间: {self.config.OpsiFleetAutoChange_CooldownHours} 小时"
+                content=f"<{self.config.config_name}>\n\n已更换舰位: {positions_str}\n\n自动配队冷却时间: {self.config.OpsiFleetAutoChange_CooldownHours} 小时",
+                onepush_title=en_title,
+                onepush_content=en_body,
             )
         except Exception as e:
             logger.warning(f"[大世界-自动配队] 推送通知失败: {e}")
@@ -241,9 +250,16 @@ class OpsiFleetAutoChange(CoinTaskMixin, DockMixin, OSMap):
         logger.info("[大世界-自动配队] 已禁用大世界自动配队功能")
 
         try:
+            en_title, en_body = onepush_text(
+                'auto_formation_error',
+                instance=self.config.config_name,
+                error=error_msg,
+            )
             self.notify_push(
                 title="大世界自动配队错误",
-                content=f"<{self.config.config_name}>\n\n自动配队执行失败: {error_msg}\n\n已禁用自动配队功能，请检查后手动启用。"
+                content=f"<{self.config.config_name}>\n\n自动配队执行失败: {error_msg}\n\n已禁用自动配队功能，请检查后手动启用。",
+                onepush_title=en_title,
+                onepush_content=en_body,
             )
         except Exception as e:
             logger.warning(f"[大世界-自动配队] 推送通知失败: {e}")

@@ -32,51 +32,49 @@ from module.config.utils import (
     get_server_last_update,
     get_server_next_update,
     parse_config_name,
-    read_file,
     read_run_param,
 )
 from module.exception import *
 from module.logger import logger
 from module.notify import handle_notify, notify_webui
+from module.notify.push_text import onepush_text, resolve_notify_language
 
 
-# 缓存 i18n 任务名查找
-_i18n_task_names = None
+# 按语言缓存 i18n 任务名。键是语言代码。
+_i18n_task_names = {}
 
 
-def _get_task_display_name(task_command):
-    """从 i18n 获取任务的本地化显示名，找不到则返回英文名。
+def _get_task_display_name(task_command, lang=None):
+    """从 i18n 获取任务的本地化显示名，找不到则返回任务命令名。
+
+    语言取 Deploy.Webui.Language。OnePush 为 en-US 时任务名来自 en-US.json。
 
     Args:
         task_command (str): 任务命令名称。
+        lang (str | None): 指定语言。省略时读部署配置。
 
     Returns:
         str: 任务的本地化显示名称或原名称。
     """
-    global _i18n_task_names
-    if _i18n_task_names is None:
-        _i18n_task_names = {}
-        try:
-            # 优先使用 deploy.yaml 中配置的语言，否则默认 zh-CN
-            deploy_cfg = read_file('./config/deploy.yaml')
-            lang = 'zh-CN'
-            if isinstance(deploy_cfg, dict):
-                lang = deploy_cfg.get('Language', 'zh-CN')
-        except Exception:
-            lang = 'zh-CN'
-
+    if lang is None:
+        lang = resolve_notify_language()
+    cached = _i18n_task_names.get(lang)
+    if cached is None:
+        cached = {}
         try:
             i18n_file = filepath_i18n(lang)
             if os.path.exists(i18n_file):
                 with open(i18n_file, encoding='utf-8') as f:
                     data = json.load(f)
-                _i18n_task_names = {
+                cached = {
                     k: v.get('name', k)
                     for k, v in data.get('Task', {}).items()
+                    if isinstance(v, dict)
                 }
         except Exception:
-            pass
-    return _i18n_task_names.get(task_command, task_command)
+            cached = {}
+        _i18n_task_names[lang] = cached
+    return cached.get(task_command, task_command)
 
 
 class AzurLaneAutoScript:
@@ -472,9 +470,11 @@ class AzurLaneAutoScript:
 
         logger.hr('[AzurPilot] 正在重启模拟器', level=1)
         if notify_offline:
+            push_title, push_content = onepush_text(
+                'emulator_offline', instance=self.config_name)
             self._notify_recoverable(
-                title=f'AzurPilot <{self.config_name}> 警告',
-                content=f'<{self.config_name}> 模拟器离线 - 正在尝试重启模拟器',
+                title=push_title,
+                content=push_content,
                 webui_title=f'{self.config_name} 出了点小问题喵~',
                 webui_content='模拟器离线喵 正在重启模拟器喵',
             )
@@ -552,15 +552,20 @@ class AzurLaneAutoScript:
                 if online_confirmed is True:
                     title = '提示'
                     result = '模拟器重启成功，已重新上线'
+                    message = 'emulator_restart_ok'
                 elif online_confirmed is False:
                     title = '警告'
                     result = '本次模拟器重启失败，调度器将继续尝试恢复'
+                    message = 'emulator_restart_fail'
                 else:
                     title = '警告'
                     result = '本次重启未能确认模拟器上线，调度器将继续尝试恢复'
+                    message = 'emulator_restart_unconfirmed'
+                push_title, push_content = onepush_text(
+                    message, instance=self.config_name)
                 self._notify_recoverable(
-                    title=f'AzurPilot <{self.config_name}> {title}',
-                    content=f'<{self.config_name}> {result}',
+                    title=push_title,
+                    content=push_content,
                     webui_title=f'<{self.config_name}> {title}',
                     webui_content=result,
                 )
@@ -1360,10 +1365,16 @@ class AzurLaneAutoScript:
             exc=error,
             level=50,
         )
+        push_title, push_content = onepush_text(
+            'sensitive_stop',
+            instance=self.config_name,
+            task=task_name,
+            error=error,
+        )
         handle_notify(
             self.config.Error_OnePushConfig,
-            title=f"AzurPilot <{self.config_name}> 敏感任务出错",
-            content=f"<{self.config_name}> 敏感任务 `{task_name}` 出错，AzurPilot 已停止运行\n{error}",
+            title=push_title,
+            content=push_content,
         )
         notify_webui(
             self.config_name,
@@ -1587,9 +1598,11 @@ class AzurLaneAutoScript:
                     # 游戏尚未恢复运行，不能据此认定当前业务任务故障。
                     if self._try_restart_emulator():
                         self.consecutive_game_not_running = 0
+            push_title, push_content = onepush_text(
+                'game_not_running', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 游戏未运行 - 将自动重启游戏",
+                title=push_title,
+                content=push_content,
                 webui_title=f" <{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> 游戏未运行喵 将自动重启游戏喵~",
             )
@@ -1632,9 +1645,11 @@ class AzurLaneAutoScript:
 
             logger.warning(f'[AzurPilot] 游戏卡住，{self.device.package} 将在10秒后重启')
             logger.warning('[AzurPilot] 如果您正在手动操作，请停止 AzurPilot')
+            push_title, push_content = onepush_text(
+                'game_stuck', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 游戏卡住 - 将自动重启游戏",
+                title=push_title,
+                content=push_content,
                 webui_title=f"<{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> 游戏卡住 将自动重启游戏喵~",
             )
@@ -1656,9 +1671,11 @@ class AzurLaneAutoScript:
                 return 'recoverable'
             logger.warning('[AzurPilot] 碧蓝航线游戏客户端发生错误，AzurPilot 无法处理')
             logger.warning(f'[AzurPilot] 正在重启 {self.device.package} 以修复问题')
+            push_title, push_content = onepush_text(
+                'game_client_error', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 游戏客户端错误 - 将自动重启游戏",
+                title=push_title,
+                content=push_content,
                 webui_title=f"<{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> 游戏客户端错误 将自动重启游戏喵~",
             )
@@ -1682,9 +1699,11 @@ class AzurLaneAutoScript:
                 if self._check_sensitive_exit(command, e):
                     return 'recoverable'
                 logger.warning('[AzurPilot] 无法识别游戏页面，尝试重启游戏恢复')
+                push_title, push_content = onepush_text(
+                    'page_unknown', instance=self.config_name)
                 self._notify_recoverable(
-                    title=f"AzurPilot <{self.config_name}> 警告",
-                    content=f"<{self.config_name}> 无法识别页面 - 将自动重启游戏",
+                    title=push_title,
+                    content=push_content,
                     webui_title=f"<{self.config_name}> 发出了警告喵！",
                     webui_content=f"<{self.config_name}> 无法识别页面 将自动重启游戏喵~",
                 )
@@ -1715,10 +1734,15 @@ class AzurLaneAutoScript:
                     action='查看错误现场中的 log.txt 和截图，修复代码后重新启动。',
                     level=50,
                 )
+                push_title, push_content = onepush_text(
+                    'script_error_stop',
+                    instance=self.config_name,
+                    count=self.script_error_count,
+                )
                 handle_notify(
                     self.config.Error_OnePushConfig,
-                    title=f"AzurPilot <{self.config_name}> 崩溃",
-                    content=f"<{self.config_name}> ScriptError (连续 {self.script_error_count} 次)",
+                    title=push_title,
+                    content=push_content,
                 )
                 notify_webui(
                     self.config_name,
@@ -1728,9 +1752,14 @@ class AzurLaneAutoScript:
                 exit(1)
 
             logger.warning(f'[AzurPilot] ScriptError 第 {self.script_error_count}/3 次，尝试重启恢复')
+            push_title, push_content = onepush_text(
+                'script_error_retry',
+                instance=self.config_name,
+                count=self.script_error_count,
+            )
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> ScriptError - 将尝试重启恢复 ({self.script_error_count}/3)",
+                title=push_title,
+                content=push_content,
                 webui_title=f"<{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> ScriptError 将尝试重启恢复喵~",
             )
@@ -1774,9 +1803,11 @@ class AzurLaneAutoScript:
             logger.warning('[AzurPilot] RequestHumanTakeover: 尝试通过重启模拟器恢复')
             self._restart_emulator_for_task(command)
             self.config.task_call('Restart')
+            push_title, push_content = onepush_text(
+                'human_takeover', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 需要人工介入 - 正在尝试自动重启恢复",
+                title=push_title,
+                content=push_content,
                 webui_title=f"{self.config_name} 出了点小问题喵~",
                 webui_content=f"遇到需要人工介入的问题喵 正在尝试自动重启恢复喵",
             )
@@ -1796,9 +1827,11 @@ class AzurLaneAutoScript:
                 return 'recoverable'
             logger.warning('[AzurPilot] 自动搜索设置失败，尝试重启游戏恢复')
             self.config.task_call('Restart')
+            push_title, push_content = onepush_text(
+                'auto_search_failed', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 自动搜索设置失败 - 将自动重启游戏",
+                title=push_title,
+                content=push_content,
                 webui_title=f"<{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> 自动搜索设置失败 将自动重启游戏喵~",
             )
@@ -1833,9 +1866,11 @@ class AzurLaneAutoScript:
                     f'先尝试重启游戏恢复'
                 )
             self.config.task_call('Restart')
+            push_title, push_content = onepush_text(
+                'unexpected_error', instance=self.config_name)
             self._notify_recoverable(
-                title=f"AzurPilot <{self.config_name}> 警告",
-                content=f"<{self.config_name}> 发生异常 - 正在尝试自动重启恢复",
+                title=push_title,
+                content=push_content,
                 webui_title=f"<{self.config_name}> 发出了警告喵！",
                 webui_content=f"<{self.config_name}> 发生异常 正在尝试自动重启恢复喵~",
             )
@@ -2694,16 +2729,26 @@ class AzurLaneAutoScript:
         self.task_restart_delays[task] = next_run
         self.task_restart_record.pop(task, None)
         self.failure_record.pop(task, None)
-        display = _get_task_display_name(task)
+        # 日志和启动器固定中文任务名。OnePush 跟随部署语言。
+        display_zh = _get_task_display_name(task, lang='zh-CN')
         content = (
-            f'<{self.config_name}> 任务 {display}（{task}）重启模拟器 {count} 次后仍未成功，'
+            f'<{self.config_name}> 任务 {display_zh}（{task}）重启模拟器 {count} 次后仍未成功，'
             f'已延后至 {next_run:%Y-%m-%d %H:%M:%S}。请检查错误日志和截图。'
         )
         logger.warning(f'[AzurPilot] {content}')
         # 达到上限需要人工关注，即使开启低推送量模式也发送通知。
+        # 日志和启动器保持中文。OnePush 在 en-US 下改用英文。
         try:
+            push_title, push_content = onepush_text(
+                'restart_limit',
+                instance=self.config_name,
+                display=_get_task_display_name(task),
+                task=task,
+                count=count,
+                when=f'{next_run:%Y-%m-%d %H:%M:%S}',
+            )
             handle_notify(self.config.Error_OnePushConfig,
-                          title=f'AzurPilot <{self.config_name}> 任务恢复次数已达上限', content=content)
+                          title=push_title, content=push_content)
         except Exception as exc:
             logger.warning(f'[AzurPilot] 任务延后错误推送失败：{exc}')
         try:
@@ -3155,16 +3200,21 @@ class AzurLaneAutoScript:
                     try:
                         if getattr(self.config, 'Scheduler_PushNotification', False):
                             if success == True:
-                                status = '成功'
+                                status_id = 'task_success'
                             elif success == 'recoverable':
-                                status = '成功（有可恢复错误需关注）'
+                                status_id = 'task_recoverable'
                             else:
-                                status = '失败'
+                                status_id = 'task_failed'
                             task_display = _get_task_display_name(task)
+                            push_title, push_content = onepush_text(
+                                status_id,
+                                instance=self.config_name,
+                                task=task_display,
+                            )
                             handle_notify(
                                 self.config.Error_OnePushConfig,
-                                title=f"[AzurPilot] <{self.config_name}> {task_display} {status}",
-                                content=f"<{self.config_name}> 任务 {task_display} —— {status}",
+                                title=push_title,
+                                content=push_content,
                             )
                     except Exception:
                         logger.warning('[AzurPilot] 每任务推送通知异常，已跳过')
@@ -3240,10 +3290,16 @@ class AzurLaneAutoScript:
                         f'[AzurPilot] 任务 `{task}` 已连续失败 {failed} 次，'
                         f'非敏感任务不退出，强制重启模拟器+游戏后继续调度。'
                     )
+                    push_title, push_content = onepush_text(
+                        'force_restart',
+                        instance=self.config_name,
+                        task=task,
+                        failed=failed,
+                    )
                     handle_notify(
                         self.config.Error_OnePushConfig,
-                        title=f"AzurPilot <{self.config_name}> 警告",
-                        content=f"<{self.config_name}> 任务 `{task}` 连续失败 {failed} 次，将强制重启恢复",
+                        title=push_title,
+                        content=push_content,
                     )
                     notify_webui(
                         self.config_name,
@@ -3305,6 +3361,10 @@ class AzurLaneAutoScript:
                     del_cached_property(self, 'config')
                     continue
                 self._check_error_recovery(task, e)
+                if task is not None and self._check_sensitive_exit(task, e):
+                    # 已推迟敏感任务。不再重启模拟器，避免破坏该任务的现场。
+                    del_cached_property(self, 'config')
+                    continue
                 consecutive_global_failures += 1
                 self.is_first_task = False
                 import traceback
@@ -3314,10 +3374,6 @@ class AzurLaneAutoScript:
                     impact='本轮任务中断，调度器将尝试执行 Restart 后继续运行。',
                     action='关注下方堆栈；若连续发生，请检查设备连接、配置和最近更新的资源。',
                 )
-
-                if task is not None:
-                    # 任务初始化和收尾异常也须遵守敏感任务保护，先检查再执行恢复。
-                    self._check_sensitive_exit(task, e)
 
                 # 即使没有达到重启或失败上限，也第一时间自动请求分析崩溃原因
                 try:

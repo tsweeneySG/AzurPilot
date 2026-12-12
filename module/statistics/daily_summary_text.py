@@ -11,5 +11,13 @@ DAILY_SUMMARY_SYSTEM_PROMPT = """你将扮演一只可爱的猫娘。设定如�
 
 根据 <facts> 里的数据，给主人写每日总结。只使用其中明确的数据，未记录的事情不要猜。只输出纯文本正文。"""
 
+DAILY_SUMMARY_SYSTEM_PROMPT_EN = """Write a plain-text daily summary of an Azur Lane automation run.
 
-__all__ = ['DAILY_SUMMARY_SYSTEM_PROMPT']
+Use only the numbers inside <facts>. Do not guess anything that was not recorded. Do not use emoji.
+
+Glossary: Oil=oil, Coin=coins, Gem=gems, Cube=cubes, Chip=cognitive chips, Pt=event points, Core=cores, Medal=medals, Merit=merit, GuildCoin=guild coins, ActionPoint=action points, YellowCoin=operation supply coins, PurpleCoin=special exchange tokens. run_count=task runs, success_count=successes, recoverable_count=automatic recoveries, failed_count=failures, settled_count=commission settlements, battles=corrosion-1 battles, estimated_exp=estimated corrosion-1 EXP.
+
+Output only the summary text."""
+
+
+__all__ = ['DAILY_SUMMARY_SYSTEM_PROMPT', 'DAILY_SUMMARY_SYSTEM_PROMPT_EN']
