@@ -189,7 +189,7 @@ class AshCombat(Combat):
             bool: 是否采取了行动。
 
         Raises:
-            AshBeaconFinished: 当信标已完成、为空或已在 META 对决页面时抛出。
+            AshBeaconFinished: 当信标已完成、为空、档案列表无可出击目标或已在 META 对决页面时抛出。
         """
         if super().handle_battle_preparation():
             return True
@@ -203,6 +203,15 @@ class AshCombat(Combat):
             raise AshBeaconFinished
         if self.appear(BEACON_EMPTY, offset=(20, 20)):
             logger.info("[META作战] 信标为空")
+            raise AshBeaconFinished
+        # 维护后的 BOSS LIST：MY BOSSES 仍在左侧，选中的 DOSSIER LIST 右移。
+        # 没有出击按钮时，旧搜索框对不上新页签，战斗准备会空等到卡死。
+        if (
+            not self.appear(ASH_START, offset=(30, 30))
+            and self.appear(BEACON_MY, offset=(20, 20))
+            and self.appear(DOSSIER_LIST, offset=(0, -15, 260, 20))
+        ):
+            logger.info('[META作战] 档案列表没有可出击目标')
             raise AshBeaconFinished
         if self.appear(ASH_SHOWDOWN, offset=(20, 20)):
             logger.info("[META作战] 已在 META 对决页面")

@@ -287,17 +287,90 @@ def run_os_globe_goto(
     return False if already else True
 
 
-def run_os_accept_daily(config, skip_siren: bool = False) -> Optional[bool]:
+def _task_id_set(tasks) -> set:
+    ids = set()
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            continue
+        try:
+            ids.add(int(task.get('id')))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def _id_list(value) -> list:
+    ids = []
+    for item in value or []:
+        try:
+            ids.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def has_unroutable_ongoing(doing, skip_siren: bool = False, skip_monthly: bool = True) -> bool:
+    """进行中、且桥接没有目标海域/区域可跳转的任务。"""
+    for task in doing or []:
+        if not isinstance(task, dict):
+            continue
+        try:
+            state = int(task.get('state') or 0)
+        except (TypeError, ValueError):
+            continue
+        if state != STATE_ONGOING:
+            continue
+        if skip_monthly and is_monthly(task):
+            continue
+        if skip_siren and is_siren(task):
+            continue
+        if task.get('following_entrance') or task.get('following_area'):
+            continue
+        return True
+    return False
+
+
+def _wait_daily_in_doing(config, sent, timeout: float = 8.0) -> bool:
+    """
+    WORLD_TRIGGER_DAILY_TASK 发出后要等 33416 才进 doing。
+    不等的话，空看板账号的下一次握手会当成「没有任务」并拖到次日。
+    """
+    from module.logger import logger
+
+    want = set(sent)
+    deadline = time.time() + max(0.0, float(timeout))
+    while True:
+        snap = get_os_missions(config)
+        if isinstance(snap, dict) and snap.get('loaded') is not False:
+            landed = want & _task_id_set(snap.get('doing'))
+            if landed:
+                logger.info(
+                    f'[大世界处理-任务] 每日任务已进入进行中: {sorted(landed)}'
+                )
+                return True
+        if time.time() >= deadline:
+            logger.info(f'[大世界处理-任务] 每日接取未进入进行中 sent={sorted(want)}')
+            return False
+        time.sleep(0.4)
+
+
+def run_os_accept_daily(config, skip_siren: bool = False, timeout: float = 8.0) -> Optional[bool]:
     """
     Accept daily OS missions without the overview UI.
 
+    The game accept is a network command. This waits until at least one sent
+    id is in the doing list before reporting success.
+
     Returns:
-        True: accepted or nothing left.
+        True: accepted (now visible as ongoing) or nothing left to send.
         False: task cap (same as screenshot 'cannot accept more').
-        None: bridge off/miss — caller keeps screenshot path.
+        None: bridge off/miss, or the accept never showed up in doing.
+            Caller keeps the screenshot path.
     """
     if not bridge_enabled(config):
         return None
+    from module.logger import logger
+    sent = []
     for _ in range(4):
         result = os_accept_daily(config, skip_siren=skip_siren)
         if result is None:
@@ -307,8 +380,17 @@ def run_os_accept_daily(config, skip_siren: bool = False) -> Optional[bool]:
             continue
         if result.get('reason') == 'limit':
             return False
+        sent = _id_list(result.get('sent'))
+        break
+    else:
         return True
-    return True
+    if not sent:
+        logger.info('[大世界处理-任务] 每日接取没有可发送的任务')
+        return True
+    logger.info(f'[大世界处理-任务] 每日接取已发送 {sent}，等待进入进行中')
+    if _wait_daily_in_doing(config, sent, timeout=timeout):
+        return True
+    return None
 
 
 def run_os_mission_handshake(config, skip_siren: bool = False, timeout: float = 10.0,
@@ -321,7 +403,8 @@ def run_os_mission_handshake(config, skip_siren: bool = False, timeout: float = 
     Returns:
         'pinned_at_mission_zone' | 'already_at_mission_zone' |
         'pinned_at_archive_zone' | False (no more tasks).
-        None if the bridge cannot complete the handshake.
+        None if the bridge cannot complete the handshake, or an ongoing
+        mission has no entrance to jump to (caller uses the mission list).
     """
     if not bridge_enabled(config):
         return None
@@ -338,6 +421,12 @@ def run_os_mission_handshake(config, skip_siren: bool = False, timeout: float = 
     nxt = pick_next_goto(
         snap.get('doing'), skip_siren=skip_siren, skip_entrances=skip_entrances)
     if nxt is None:
+        # 已接取但没有 following_entrance 的任务（常见于刚刷出的简单委托）
+        # 不能当成「没有任务」。交给截图点任务列表。
+        if has_unroutable_ongoing(snap.get('doing'), skip_siren=skip_siren):
+            from module.logger import logger
+            logger.info('[大世界处理-任务] 有进行中任务但没有目标海域，回退截图')
+            return None
         return False
     jumped = os_goto_task(config, task_id=int(nxt['id']), skip_siren=skip_siren)
     if jumped is None:

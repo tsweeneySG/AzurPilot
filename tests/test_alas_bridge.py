@@ -73,6 +73,39 @@ class TestPageNameFromState(unittest.TestCase):
             'page_unknown',
         )
 
+    def test_level_main_chapter_beats_activity_flag(self):
+        from module.alas_bridge.game_state import level_is_main_chapter, main_chapter_label
+
+        chapter_16 = {
+            'scene_key': 'LEVEL',
+            'page': 'page_event',
+            'level': {
+                'entrance': False,
+                'in_map': False,
+                'activity': True,
+                'remaster': False,
+                'map_id': 16,
+                'map_type': 1,
+                'map_title': '16',
+            },
+        }
+        self.assertEqual(page_name_from_state(chapter_16), 'page_campaign')
+        self.assertTrue(level_is_main_chapter(chapter_16['level']))
+        self.assertEqual(main_chapter_label(chapter_16['level']), '主线地图 16 (map 16)')
+        # 旧心跳没有地图号，activity 明确为 false 的章节列表也是主线。
+        self.assertTrue(level_is_main_chapter({
+            'entrance': False,
+            'activity': False,
+            'in_map': False,
+        }))
+        self.assertFalse(level_is_main_chapter({
+            'entrance': False,
+            'activity': True,
+            'remaster': False,
+            'map_type': 4,
+            'map_title': 'SP',
+        }))
+
     def test_level_activity_chapter_list_is_event(self):
         self.assertEqual(
             page_name_from_state({

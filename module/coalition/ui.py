@@ -603,9 +603,10 @@ class CoalitionUI(Combat):
                 logger.critical("[联动] 可能的原因1: 难度资源的图片不正确。")
                 raise RequestHumanTakeover
             if fleet_click > 5 and stage.lower() == 'sp':
-                # SP 每天只能出击一次；当天已手动打过时游戏只弹出短暂提示，出击无反应。
-                # 视为今日已完成，退出关卡并由 CoalitionSP 推迟到下次服务器刷新，避免重启模拟器循环。
-                logger.warning(f"[联动] {button} 出击无反应，视为今日 SP 次数已用完，推迟到下次服务器刷新")
+                # SP 每天只能出击一次。当天已打过时出击没有反应，编队点了也不进战斗。
+                # 不要 RequestHumanTakeover，否则会重启模拟器再撞上同一关
+                # （Nyan / Margaret 2026-12-03 16:17）。
+                logger.warning(f'[联动] {button} 出击无反应，视为今日 SP 次数已用完，推迟到下次服务器刷新')
                 self.coalition_map_exit(event)
                 self.sp_attempt_used = True
                 raise ScriptEnd('SP attempt already used today')

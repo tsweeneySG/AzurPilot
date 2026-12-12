@@ -15,7 +15,9 @@ class CoalitionSP(Coalition):
     def run(self, *args, **kwargs):
         """执行 SP 关卡单次挑战任务。
 
-        运行 SP 难度一次，若成功挑战或今日次数已用完则延期至次日，否则停止任务。
+        运行 SP 难度一次。成功，或今天的次数已经用完，都推迟到下次服务器刷新。
+        没进到联动页面时，基类已经把任务推迟 30 分钟。
+        其余失败停止任务。
         """
         self.sp_attempt_used = False
         try:
@@ -25,5 +27,5 @@ class CoalitionSP(Coalition):
             pass
         if self.run_count > 0 or self.sp_attempt_used:
             self.config.task_delay(server_update=True)
-        else:
-            self.config.task_stop()
+            return True
+        self.config.task_stop()

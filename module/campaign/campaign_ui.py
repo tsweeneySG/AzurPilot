@@ -41,6 +41,20 @@ class ModeSwitch(Switch):
         Raises:
             CampaignNameError: 意外检测到撤退按钮时抛出。
         """
+        # 20241219 侧边栏只存在于活动图。主线 16-4 上模板会读成 unknown/ex，
+        # 然后每秒点 CHAPTER_20241219_PART2（Nyan 2026-12-08 08:48）。
+        if self.name in (
+            'Mode_switch_20241219',
+            'Aside_switch_20241219',
+            'Aside_switch_20260326',
+        ):
+            label = ''
+            finder = getattr(main, '_bridge_main_chapter_label', None)
+            if callable(finder):
+                label = finder() or ''
+            if label:
+                logger.info(f'[战役-UI] 心跳在{label}，停止活动侧边栏切换')
+                raise CampaignNameError
         if main.appear(WITHDRAW, offset=(30, 30)):
             logger.warning(f'模式切换: 出现撤退按钮')
             raise CampaignNameError

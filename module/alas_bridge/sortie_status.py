@@ -428,8 +428,12 @@ def notify_level_cap(config, ship: Optional[dict] = None, stage: str = '') -> bo
         return False
 
 
-def advance_formation_leveling(config, timeout: float = 25.0) -> bool:
-    """Run the F7 formation pass. True when the bridge ack is ok."""
+def advance_formation_leveling(config, timeout: float = 90.0) -> bool:
+    """Run the F7 formation pass, including the F6 dorm sync after a swap.
+
+    The ack waits until fleet swaps and any following dorm 2F moves finish.
+    True when the bridge ack is ok.
+    """
     try:
         gs = GameState.from_config(config)
         rpc = BridgeRpc(gs)

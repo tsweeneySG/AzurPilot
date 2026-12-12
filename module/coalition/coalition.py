@@ -368,6 +368,12 @@ class Coalition(CoalitionCombat, CampaignEvent):
             self.device.stuck_record_clear()
             self.device.click_record_clear()
             self.ui_goto_coalition()
+            if not self.in_coalition():
+                # 导航放弃后仍往下走会在主界面或通行证上盲点模式开关，
+                # 点满后重启游戏（Nyan 2026-12-03 16:19，画面是巡游任务）。
+                logger.warning('[联动] 未进入联动页面，30 分钟后再试')
+                self.config.task_delay(minute=30)
+                break
             self.disable_event_on_raid()
             self.coalition_ensure_mode(event, 'battle')
 

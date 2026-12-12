@@ -11,6 +11,8 @@
 继承自 Combat，可直接调用战斗流程。
 """
 
+import time
+
 import numpy as np
 
 import module.config.server as server
@@ -18,7 +20,16 @@ from module.base.utils import get_color
 from module.combat.assets import BATTLE_PREPARATION
 from module.combat.combat import Combat
 from module.daily.assets import *
-from module.daily.remain import bridge_daily_remain_for_id, daily_template_id
+from module.daily.remain import (
+    bridge_daily_remain_for_id,
+    daily_quick_active_ids,
+    daily_quick_emergency_open,
+    daily_quick_items,
+    daily_quick_schedule,
+    daily_template_id,
+    empty_daily_index,
+    supply_line_disruption_index,
+)
 from module.logger import logger
 from module.ocr.ocr import Digit
 from module.ui.assets import BACK_ARROW, DAILY_CHECK
@@ -183,24 +194,18 @@ class Daily(Combat):
         """获取破交作战在当前轮次下的任务索引。
 
         Returns:
-            int: 破交作战索引号。
+            int: 破交作战索引号。限时兵装训练在场时为 6，否则为 2。
         """
-        if self.emergency_module_development:
-            return 2
-        else:
-            return 2
+        return supply_line_disruption_index(self.emergency_module_development)
 
     @property
     def empty_index(self):
         """获取当前轮次下未开放的空白任务索引。
 
         Returns:
-            int: 空白任务索引号。
+            int or None: 空白任务索引号。限时兵装训练在场时没有空位。
         """
-        if self.emergency_module_development:
-            return 4
-        else:
-            return 4
+        return empty_daily_index(self.emergency_module_development)
 
     def daily_execute(self, remain=3, stage=1, fleet=1):
         """
@@ -329,7 +334,11 @@ class Daily(Combat):
         self.device.sleep(0.2)
         self.device.screenshot()
         self.daily_current = 1
-        self.emergency_module_development = self.appear(ENTRANCE_EMERGENCY_MODULE_DEVELOPMENT, offset=(25, 50))
+        bridged = getattr(self, '_bridge_emergency', None)
+        if bridged is None:
+            self.emergency_module_development = self.appear(ENTRANCE_EMERGENCY_MODULE_DEVELOPMENT, offset=(25, 50))
+        else:
+            self.emergency_module_development = bool(bridged)
         logger.attr('emergency_module_development', self.emergency_module_development)
 
         logger.info(f'已检查列表: {self.daily_checked}')
@@ -360,7 +369,7 @@ class Daily(Combat):
                 self.daily_check()
                 self.next()
                 continue
-            if not self.is_active():
+            if not self.is_active() and not self._bridge_remain_active():
                 self.daily_check()
                 self.next()
                 continue
@@ -397,15 +406,150 @@ class Daily(Combat):
         """执行所有每日任务的完整检查循环，直到遍历完全部 7 项任务。"""
         self.daily_checked = [0]
 
+        self._load_bridge_remains()
+
         while 1:
             self.daily_run_one()
 
-            if self.emergency_module_development and self.config.Daily_EmergencyModuleDevelopment != 'skip':
+            # 打完一关后轮播会重排，所以没走完 7 格就从头再扫。
+            # 已经扫完时不能清掉进度，否则限时兵装训练在场会一直重来。
+            finished = max(self.daily_checked) >= 7
+            if (
+                self.emergency_module_development
+                and self.config.Daily_EmergencyModuleDevelopment != 'skip'
+                and not finished
+            ):
                 self.daily_checked = [0]
 
-            if max(self.daily_checked) >= 7:
+            if finished:
                 logger.info('每日清除完成')
                 break
+
+    def _load_bridge_remains(self):
+        """Cache get_task_remains().daily for the carousel active check."""
+        self._bridge_remain_rows = None
+        try:
+            from module.alas_bridge.actions import bridge_enabled, get_task_remains
+            if not bridge_enabled(self.config):
+                return
+            remains = get_task_remains(self.config)
+            daily = (remains or {}).get('daily') if isinstance(remains, dict) else None
+            if isinstance(daily, list):
+                self._bridge_remain_rows = daily
+        except Exception as e:
+            logger.info(f'Sweeney daily remain snapshot miss: {e}')
+
+    def _bridge_remain_active(self):
+        """True when the bridge still has attempts for the centered card.
+
+        A dark center patch is not enough to skip a stage the server says is open.
+        """
+        template_id = daily_template_id(self.daily_current, self.emergency_module_development)
+        forced = getattr(self, '_bridge_active_ids', None)
+        if forced and template_id in forced:
+            return True
+        rows = getattr(self, '_bridge_remain_rows', None)
+        if rows is None or template_id is None:
+            return False
+        remain = bridge_daily_remain_for_id(rows, template_id)
+        return remain is not None and remain > 0
+
+    def _poll_daily_remain(self, template_id, before, timeout=8.0):
+        """Wait until get_task_remains shows this daily dropped below ``before``."""
+        from module.alas_bridge.actions import get_task_remains
+        deadline = time.time() + timeout
+        last = None
+        while True:
+            remains = get_task_remains(self.config)
+            daily = (remains or {}).get('daily') if isinstance(remains, dict) else None
+            last = bridge_daily_remain_for_id(daily, template_id)
+            if last is not None and before is not None and last < before:
+                return last
+            if time.time() >= deadline:
+                return last
+            time.sleep(0.35)
+
+    def _daily_bridge_run(self):
+        """Clear open dailies with GAME.DAILY_LEVEL_QUICK_BATTLE.
+
+        Returns:
+            bool: True when this call scheduled the next run. False leaves the
+            screenshot carousel and the half-day retry in place.
+        """
+        if not self.config.Daily_UseDailySkip:
+            return False
+        try:
+            from module.alas_bridge.actions import (
+                bridge_enabled,
+                daily_quick_battle,
+                daily_quick_plan,
+            )
+        except Exception:
+            return False
+        if not bridge_enabled(self.config):
+            return False
+
+        items = daily_quick_items(self.config)
+        if not items:
+            logger.info('Sweeney daily quick: every daily is skip')
+            self.config.task_delay(server_update=True)
+            return True
+
+        plan = daily_quick_plan(self.config, items)
+        if not isinstance(plan, dict) or plan.get('reason') or not isinstance(plan.get('items'), list):
+            logger.info(f'Sweeney daily_quick_plan miss: {plan}')
+            return False
+
+        rows = plan['items']
+        logger.attr('daily_quick_plan', rows)
+        unconfirmed = False
+        timeout = getattr(self, '_daily_poll_timeout', 8.0)
+        for row in rows:
+            if not isinstance(row, dict) or not row.get('can_quick'):
+                continue
+            try:
+                remain = int(row.get('remain') or 0)
+                template_id = int(row.get('id'))
+                stage_id = int(row.get('stage_id'))
+            except (TypeError, ValueError):
+                unconfirmed = True
+                continue
+            if remain <= 0:
+                continue
+            result = daily_quick_battle(
+                self.config,
+                daily_level_id=template_id,
+                stage_id=stage_id,
+                cnt=remain,
+            )
+            if not isinstance(result, dict) or not result.get('sent'):
+                logger.warning(f'Sweeney daily_quick_battle miss id={template_id} result={result}')
+                unconfirmed = True
+                continue
+            logger.info(
+                f'Sweeney daily_quick_battle id={template_id} stage={stage_id} cnt={remain}'
+            )
+            after = self._poll_daily_remain(template_id, remain, timeout=timeout)
+            if after is None or after >= remain:
+                logger.warning(f'Sweeney daily remain unchanged id={template_id} after={after}')
+                unconfirmed = True
+            elif after > 0:
+                logger.warning(f'Sweeney daily remain leftover id={template_id} after={after}')
+                unconfirmed = True
+            else:
+                logger.attr('daily_quick_remain', f'{template_id}={after}')
+
+        run_carousel, half = daily_quick_schedule(rows, unconfirmed=unconfirmed)
+        if run_carousel:
+            self._bridge_active_ids = daily_quick_active_ids(rows)
+            self._bridge_emergency = daily_quick_emergency_open(rows)
+            logger.info('Sweeney daily quick left stages for the carousel')
+            self.daily_run()
+        if half:
+            self.config.task_delay(server_update=True, half=True)
+        else:
+            self.config.task_delay(server_update=True)
+        return True
 
     def run(self):
         """
@@ -413,8 +557,11 @@ class Daily(Combat):
 
         Pages:
             in: 任意页面
-            out: page_daily
+            out: page_daily，或快速战斗未进每日页
         """
+        if self._daily_bridge_run():
+            return
+
         self.daily_run()
 
         # 不能停留在 page_daily，因为顺序会乱掉。

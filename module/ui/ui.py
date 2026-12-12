@@ -47,11 +47,11 @@ from module.os_handler.assets import (
 from module.raid.assets import *
 from module.shop.assets import NAV_GENERAL, SHOP_REFRESH_CHECK, TAB_GENERAL, TAB_MERIT
 from module.ui.assets import *
-from module.ui.page import (Page, page_academy, page_archives, page_campaign, page_campaign_menu,
-                            page_coalition, page_coalition_veritas, page_daily, page_dormmenu,
-                            page_event, page_exercise, page_in_map, page_main, page_main_white,
-                            page_munitions, page_os, page_settings, page_shop, page_sp,
-                            page_tactical)
+from module.ui.page import (EVENT_BULLETIN_BACK, EVENT_BULLETIN_MARK, Page, page_academy, page_archives, page_campaign,
+                            page_campaign_menu, page_coalition, page_coalition_veritas, page_daily,
+                            page_dormmenu, page_event, page_event_list, page_exercise, page_in_map,
+                            page_main, page_main_white, page_munitions, page_os, page_settings,
+                            page_shop, page_sp, page_tactical)
 from module.ui_white.assets import *
 
 
@@ -112,7 +112,19 @@ class UI(InfoHandler):
             if page == page_tactical:
                 if self.appear(TACTICAL_CHECK_2, offset=offset, interval=interval):
                     return True
+        if page == page_event_list:
+            if self.appear(page.check_button, offset=offset, interval=interval):
+                return True
+            return self._ui_event_bulletin_visible()
         return self.appear(page.check_button, offset=offset, interval=interval)
+
+    def _ui_event_bulletin_visible(self):
+        """9.3 活动公告标题换成线稿，EVENT_LIST_CHECK 对不上。
+
+        左上角青色箭头的实心部分颜色稳定。认不出时会当成未知页空等，
+        截图 30 秒不变后重启（2026-12-09 02:00，五个 EN 账号）。
+        """
+        return self.appear(EVENT_BULLETIN_MARK, offset=0, interval=0, threshold=30)
 
     def _ui_pages_equivalent(self, a, b):
         """同一界面的别名。军需与 NewShop 都是 SCENE.SHOP (supply)。"""
@@ -179,6 +191,13 @@ class UI(InfoHandler):
             return False
         if destination == page_campaign and bridged == page_campaign_menu:
             return False
+        # 主线章节上 EVENT_CHECK 会命中。空等心跳变成 page_event 就点不到右侧活动入口。
+        if (
+            destination in (page_event, page_sp)
+            and bridged == page_campaign
+            and self._bridge_on_main_chapter()
+        ):
+            return False
         return True
 
     def _ui_goto_blocked_by_dest_chrome(self, destination):
@@ -194,6 +213,27 @@ class UI(InfoHandler):
         if self.appear(EVENT_CHECK, offset=(30, 30), interval=0):
             return True
         return False
+
+    def _ui_aim_event_chapter_back(self):
+        """把 BACK_ARROW 的点击收在模板箭头中心，而不是空心菱形。
+
+        模板区域 (33, 44, 47, 64) 的中心在 Ode 地图上是白色箭头。
+        匹配有偏移时跟着模板走；匹配失败就用默认中心。
+        """
+        BACK_ARROW.clear_offset()
+        matched = self.appear(BACK_ARROW, offset=(15, 15), interval=0)
+        if matched:
+            dx = BACK_ARROW.button[0] - BACK_ARROW._button[0]
+            dy = BACK_ARROW.button[1] - BACK_ARROW._button[1]
+        else:
+            BACK_ARROW.clear_offset()
+            dx = 0
+            dy = 0
+        ax1, ay1, ax2, ay2 = BACK_ARROW.area
+        cx = int((ax1 + dx + ax2 + dx) / 2)
+        cy = int((ay1 + dy + ay2 + dy) / 2)
+        BACK_ARROW._button_offset = (cx - 1, cy - 1, cx + 1, cy)
+        self._ui_event_back_aimed = True
 
     def _ui_click_toward_parent(self, page, via_bridge=False):
         """沿 A* parent 点击一跳。受 interval 限制，点击则返回 True。
@@ -244,6 +284,23 @@ class UI(InfoHandler):
                 if back_dest is None:
                     return False
                 parent = back_dest
+        # 活动地图右上角 HOME 外观仍在，点了画面不变（2026-12-06 六账号；
+        # 12-07 21:52 重启后 6ix7even/Brad/Booty/Asami 的 page_sp 路径仍打满）。
+        # 截图把同一张活动地图认成 page_sp 时，只给 page_event 计数就会继续点 HOME。
+        # 主线章节同一坐标可以回家。两下无进展就改点左上角返回。
+        if button in (GOTO_MAIN, GOTO_MAIN_WHITE) and page in (page_event, page_sp):
+            if getattr(self, '_ui_event_home_clicks', 0) >= 2:
+                back_dest = None
+                for dest, btn in page.links.items():
+                    if btn is BACK_ARROW:
+                        back_dest = dest
+                        button = btn
+                        break
+                if back_dest is not None:
+                    parent = back_dest
+                    if not getattr(self, '_ui_event_home_switched_logged', False):
+                        logger.info('[UI] 活动章节 HOME 无响应，改点返回')
+                        self._ui_event_home_switched_logged = True
         # 心跳报出击菜单但画面不是菜单时，盲点 CAMPAIGN_MENU_GOTO_CAMPAIGN
         # 会打满 12 次并重启（Hard 1_67 / Brad / Margaret、Main Booty，2026-09-24）。
         if button is CAMPAIGN_MENU_GOTO_CAMPAIGN:
@@ -294,13 +351,26 @@ class UI(InfoHandler):
         suffix = ' (Sweeney bridge)' if via_bridge else ''
         logger.info(f'[UI] 页面切换: {page} -> {parent}{suffix}')
         self.ui_current = page
+        # 活动地图的返回菱形是空心的，默认框 (33,31,81,78) 大约九成落在地图上。
+        # 2026-12-09 点在 (58,36)/(64,51)/(77,60)，画面仍是 Ode PT.2。
+        if (
+            button is BACK_ARROW
+            and page in (page_event, page_sp)
+            and getattr(self, '_ui_event_home_clicks', 0) >= 2
+        ):
+            self._ui_aim_event_chapter_back()
         self.device.click(button)
+        if getattr(self, '_ui_event_back_aimed', False):
+            BACK_ARROW.clear_offset()
+            self._ui_event_back_aimed = False
         if button in (MAIN_GOTO_CAMPAIGN, MAIN_GOTO_CAMPAIGN_WHITE):
             self._ui_main_goto_campaign_clicks = getattr(self, '_ui_main_goto_campaign_clicks', 0) + 1
         if button is CAMPAIGN_MENU_GOTO_CAMPAIGN:
             self._ui_campaign_menu_goto_clicks = getattr(self, '_ui_campaign_menu_goto_clicks', 0) + 1
         if button in (BACK_ARROW, BACK_ARROW_WHITE):
             self._ui_back_arrow_clicks = getattr(self, '_ui_back_arrow_clicks', 0) + 1
+        if button in (GOTO_MAIN, GOTO_MAIN_WHITE) and page in (page_event, page_sp):
+            self._ui_event_home_clicks = getattr(self, '_ui_event_home_clicks', 0) + 1
         timer.reset()
         self.ui_button_interval_reset(button)
         return True
@@ -336,6 +406,43 @@ class UI(InfoHandler):
     def _sweeney_bridge_enabled(self):
         config = getattr(self, 'config', None)
         return bool(getattr(config, 'Optimization_SweeneyBridge', False))
+
+    def _bridge_level(self):
+        """当前心跳的 level。桥未开或过期时返回 None。"""
+        if not self._sweeney_bridge_enabled():
+            return None
+        try:
+            from module.alas_bridge.game_state import GameState
+        except Exception:
+            return None
+        gs = getattr(self, '_sweeney_game_state', None)
+        if gs is None:
+            gs = GameState.from_config(self.config)
+            self._sweeney_game_state = gs
+        state = gs.read()
+        if not isinstance(state, dict):
+            return None
+        level = state.get('level')
+        return level if isinstance(level, dict) else None
+
+    def _bridge_on_main_chapter(self):
+        """心跳打开的是主线章节列表（例如 16），不是活动图。"""
+        try:
+            from module.alas_bridge.game_state import level_is_main_chapter
+        except Exception:
+            return False
+        return level_is_main_chapter(self._bridge_level())
+
+    def _bridge_main_chapter_label(self):
+        """主线章节时返回日志短语，否则返回空串。"""
+        try:
+            from module.alas_bridge.game_state import level_is_main_chapter, main_chapter_label
+        except Exception:
+            return ''
+        level = self._bridge_level()
+        if not level_is_main_chapter(level):
+            return ''
+        return main_chapter_label(level)
 
     def _ui_bridge_nav_pending(self):
         """goto_scene / goto_level 过场中不要截图乱点。"""
@@ -521,6 +628,11 @@ class UI(InfoHandler):
             logger.info('Reject stale bridge page_campaign (campaign menu)')
             return page_campaign_menu
         if self.appear(EVENT_CHECK, offset=(30, 30), interval=0):
+            # 16-4 的顶栏会命中 EVENT_CHECK。心跳已经是主线地图时不要改判成活动，
+            # 否则会在章节列表上跑 Aside_switch_20241219（Nyan 2026-12-08 08:48）。
+            if self._bridge_on_main_chapter():
+                logger.info('Keep bridge page_campaign (main chapter, ignore EVENT_CHECK)')
+                return bridged
             logger.info('Reject stale bridge page_campaign (event list)')
             return page_event
         return bridged
@@ -545,6 +657,12 @@ class UI(InfoHandler):
         if self.appear(SP_CHECK, offset=(30, 30), interval=0):
             logger.info('Reject stale bridge page_main (sp list)')
             return page_sp
+        # 活动公告的 Back 会命中返回箭头。先认成公告，否则会被当成设置页，
+        # 只点一次偏下的 BACK_ARROW，然后去点工会入口。
+        if self.appear(EVENT_LIST_CHECK, offset=(30, 30), interval=0) \
+                or self._ui_event_bulletin_visible():
+            logger.info('Reject stale bridge page_main (event bulletin)')
+            return page_event_list
         if self.appear(BACK_ARROW, offset=(30, 30), interval=0) \
                 or self.appear(BACK_ARROW_WHITE, offset=(30, 30), interval=0):
             logger.info('Reject stale bridge page_main (back arrow)')
@@ -672,6 +790,42 @@ class UI(InfoHandler):
 
     def _ui_back_arrow_capped(self):
         return getattr(self, '_ui_back_arrow_clicks', 0) >= 3
+
+    def _ui_click_coalition_from_chapter(self, destination, bridged):
+        """主线章节列表上改点右侧活动入口，而不是返回出击菜单。
+
+        9.3.400 之后菜单横幅点进去是主线章节。心跳报 page_campaign 时
+        A* 会点 BACK_ARROW 回到菜单，再点横幅，两边对打直到卡死重启。
+        章节右侧的活动按钮才是入口（联动或当期活动）。连点 3 次仍未到达就放弃，
+        由调用方停止任务，不要把模拟器重启掉。
+
+        Returns:
+            False: 不在这条路径上。
+            True: 本帧已处理（点了，或还在 interval 内）。
+            'give_up': 次数用尽，导航应结束。
+        """
+        if destination not in (page_coalition, page_coalition_veritas, page_event, page_sp):
+            return False
+        if bridged is not page_campaign:
+            return False
+        # 联动在章节列表上就点右侧入口。活动/SP 只在心跳确认是主线地图时走这条，
+        # 避免活动图心跳滞后时把右侧按钮当成已经开着的活动。
+        if destination in (page_event, page_sp) and not self._bridge_on_main_chapter():
+            return False
+        if getattr(self, '_ui_coalition_event_clicks', 0) >= 3:
+            if not getattr(self, '_ui_coalition_nav_gave_up', False):
+                logger.warning('[UI] 主线章节活动入口连点未进入，放弃导航以免重启')
+            self._ui_coalition_nav_gave_up = True
+            return 'give_up'
+        timer = self.get_interval_timer(CAMPAIGN_GOTO_EVENT, interval=5, renew=True)
+        if not timer.reached():
+            return True
+        logger.info('[UI] 主线章节前往活动，点击右侧入口')
+        self.device.click(CAMPAIGN_GOTO_EVENT)
+        self._ui_coalition_event_clicks = getattr(self, '_ui_coalition_event_clicks', 0) + 1
+        timer.reset()
+        self.ui_button_interval_reset(CAMPAIGN_GOTO_EVENT)
+        return True
 
     def _ui_unknown_prefer_back(self):
         """设置页有 Back，HOME 六边形无效。Back 可见时不要点 HOME/齿轮。
@@ -961,6 +1115,8 @@ class UI(InfoHandler):
             self._ui_main_goto_capped_logged = False
         self._ui_campaign_menu_goto_clicks = 0
         self._ui_campaign_menu_goto_capped_logged = False
+        self._ui_coalition_event_clicks = 0
+        self._ui_coalition_nav_gave_up = False
         self._ui_goto_level_pending = False
         self._ui_goto_level_pending_logged = False
         self._ui_goto_level_pending_frames = 0
@@ -976,6 +1132,10 @@ class UI(InfoHandler):
         self._ui_world_insave_timer = None
         self._ui_world_insave_sent = False
         self._ui_abort_continue_logged = False
+        self._ui_event_home_clicks = 0
+        self._ui_event_home_switched_logged = False
+        self._ui_back_arrow_clicks = 0
+        self._ui_back_arrow_capped_logged = False
 
         logger.hr(f"UI 导航到 {destination}")
         # 导航超时计时器：长时间无法识别页面时触发恢复
@@ -1067,6 +1227,16 @@ class UI(InfoHandler):
                 logger.warning('[UI] 大世界过场未完成，放弃导航以免重启游戏')
                 Page.clear_connection()
                 return
+
+            # 9.3.400 出击菜单横幅会进主线章节。心跳已是 page_campaign 时
+            # 再点返回只会和菜单横幅对打，直到卡死重启（2026-12-03 CoalitionSp）。
+            coalition_from_chapter = self._ui_click_coalition_from_chapter(destination, bridged)
+            if coalition_from_chapter == 'give_up':
+                Page.clear_connection()
+                return
+            if coalition_from_chapter:
+                nav_timeout.reset()
+                continue
 
             # 其他页面：按 A* 路径点击导航（与心跳 hop 共用按钮 interval）
             clicked = False
@@ -1384,9 +1554,9 @@ class UI(InfoHandler):
         if self.appear_then_click(LOGIN_RETURN_SIGN, offset=(30, 30), interval=3):
             return True
         if self.appear(EVENT_LIST_CHECK, offset=(30, 30), interval=5):
-            logger.info(f'[UI-额外] {EVENT_LIST_CHECK} -> {GOTO_MAIN}')
-            if self.appear_then_click(GOTO_MAIN, offset=(30, 30)):
-                return True
+            logger.info('[UI-额外] 活动公告无 HOME，点击 Back')
+            self.device.click(EVENT_BULLETIN_BACK)
+            return True
         # 月卡即将到期
         if self.appear_then_click(MONTHLY_PASS_NOTICE, offset=(30, 30), interval=3):
             return True

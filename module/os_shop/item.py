@@ -39,6 +39,28 @@ class PriceOcr(DigitYuv):
         return result
 
 
+def parse_counter_pair(text):
+    """把 `14/15` 解析为 [当前, 总量]。
+
+    空段（如 `2/`、`/5`）或非数字返回 None，不抛 ValueError。
+
+    Args:
+        text: OCR 原文。
+
+    Returns:
+        list[int] | None: [当前值, 总值]；无法解析时返回 None。
+    """
+    if text is None:
+        return None
+    text = str(text).strip()
+    if not text or '/' not in text:
+        return None
+    parts = [part.strip() for part in text.split('/')]
+    if len(parts) != 2 or any(not part.isdigit() for part in parts):
+        return None
+    return [int(part) for part in parts]
+
+
 class CounterOcr(Ocr):
     """商店计数器 OCR 识别器。
 
@@ -77,30 +99,19 @@ class CounterOcr(Ocr):
         if isinstance(result_list, list):
             parsed = []
             for i in result_list:
-                if not i or '/' not in i:
+                pair = parse_counter_pair(i)
+                if pair is None:
                     logger.warning(f'计数器 OCR 结果格式无效: {i}')
                     parsed.append([0, 0])
                     continue
-
-                parts = i.split('/')
-                if len(parts) != 2:
-                    logger.warning(f'计数器格式无效: {i}')
-                    parsed.append([0, 0])
-                    continue
-                parsed.append([int(j) for j in parts])
-
+                parsed.append(pair)
             return parsed
-        else:
-            if not result_list or '/' not in result_list:
-                logger.warning(f'计数器 OCR 结果无效: {result_list}')
-                return [0, 0]
 
-            parts = result_list.split('/')
-            if len(parts) != 2:
-                logger.warning(f'计数器格式无效: {result_list}')
-                return [0, 0]
-
-            return [int(i) for i in parts]
+        pair = parse_counter_pair(result_list)
+        if pair is None:
+            logger.warning(f'计数器 OCR 结果无效: {result_list}')
+            return [0, 0]
+        return pair
 
 
 # 根据服务器选择不同的价格 OCR 配置

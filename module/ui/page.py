@@ -20,6 +20,7 @@
 
 import traceback
 
+from module.base.button import Button
 from module.coalition.assets import *
 from module.event_hospital.assets import HOSIPITAL_CHECK
 from module.freebies.assets import MAIL_ENTER
@@ -320,9 +321,26 @@ page_battle_pass = Page(BATTLE_PASS_CHECK)
 page_battle_pass.link(button=GOTO_MAIN, destination=page_main)
 page_reward.link(button=REWARD_GOTO_BATTLE_PASS, destination=page_battle_pass)
 
+# 9.3 活动公告（Event Bulletin）左上角是 Back，没有 HOME。
+# 字母 B 从 x=23 开始。箭头实体在 x=11–16、y=40–50，再往左是描边，
+# 随机点会落到白纸上（2026-12-09 02:00，(9,53) 是白纸，公告没关）。
+EVENT_BULLETIN_BACK = Button(
+    area=(8, 32, 100, 64),
+    color=(44, 142, 179),
+    button=(11, 40, 16, 50),
+    name='EVENT_BULLETIN_BACK',
+)
+# 线稿标题对不上 EVENT_LIST_CHECK。用箭头实体的颜色认公告。
+EVENT_BULLETIN_MARK = Button(
+    area=(11, 40, 16, 50),
+    color=(56, 152, 187),
+    button=(11, 40, 16, 50),
+    name='EVENT_BULLETIN_MARK',
+)
+
 # 活动列表
 page_event_list = Page(EVENT_LIST_CHECK)
-page_event_list.link(button=GOTO_MAIN, destination=page_main)
+page_event_list.link(button=EVENT_BULLETIN_BACK, destination=page_main)
 page_main.link(button=MAIN_GOTO_EVENT_LIST, destination=page_event_list)
 page_main_white.link(button=MAIN_GOTO_EVENT_LIST_WHITE, destination=page_event_list)
 

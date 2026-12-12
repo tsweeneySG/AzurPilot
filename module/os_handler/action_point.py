@@ -372,12 +372,19 @@ class ActionPointHandler(UI, MapEventHandler):
         """执行一次行动力道具使用或购买操作。
 
         点击使用按钮并确认，直到当前行动力数值增加。
+        确认后数值不变（空箱上的 Not enough items）时停手，
+        把当前格子记为 0，交给外层改选还有库存的箱子。
+        不能一直点确认：点击记录会在约 12 次后重启游戏
+        （2026-12-08 02:29 6ix7even / Nyan / Booty，20 箱用尽后仍停在确认上）。
         """
         prev = self._action_point_current
+        boxes_before = list(self._action_point_box)
         self.interval_clear(ACTION_POINT_USE)
+        clicked = False
         for _ in self.loop():
 
-            if self.appear_then_click(ACTION_POINT_USE, offset=(20, 20), interval=3):
+            if not clicked and self.appear_then_click(ACTION_POINT_USE, offset=(20, 20), interval=3):
+                clicked = True
                 self.device.sleep(0.3)
                 continue
 
@@ -386,6 +393,16 @@ class ActionPointHandler(UI, MapEventHandler):
 
             self.action_point_safe_get()
             if self._action_point_current > prev:
+                self.device.click_record_remove(ACTION_POINT_USE)
+                break
+            if clicked:
+                # 提示条会挡住数量 OCR。保留点击前的库存，只把当前格子清零。
+                self._action_point_box = boxes_before
+                active = self.action_point_get_active_button()
+                if isinstance(active, int) and 0 <= active < len(self._action_point_box):
+                    self._action_point_box[active] = 0
+                logger.info(f'[大世界-行动力] 确认后行动力未增加，跳过补给箱 {active}')
+                self.device.click_record_remove(ACTION_POINT_USE)
                 break
 
     def action_point_update(self):

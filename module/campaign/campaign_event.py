@@ -26,6 +26,7 @@ from module.coalition.assets import VERITAS_MAIN_ENTRANCE
 from module.config.config_updater import COALITIONS, EVENTS, GEMS_FARMINGS, HOSPITAL, MARITIME_ESCORTS, RAIDS
 from module.config.time_source import now as current_time
 from module.config.utils import DEFAULT_TIME
+from module.exception import CampaignNameError
 from module.logger import logger
 from module.notify import handle_notify
 from module.ui.assets import CAMPAIGN_MENU_NO_EVENT, EVENT_CHECK, SP_CHECK
@@ -254,15 +255,29 @@ class CampaignEvent(CampaignStatus):
         """
         # 已在 page_event，跳过活动检查。不要信心跳 MAIN：
         # 点 MAIN_GOTO_CAMPAIGN 常直接进活动页。
-        current = self.ui_get_current_page()
-        if current == page_event or self.appear(EVENT_CHECK, offset=(20, 20)):
-            if self.appear(WAR_ARCHIVES_CAMPAIGN_CHECK, offset=(20, 20)):
-                logger.info('[活动战役] 在作战档案')
-                self.ui_goto_main()
-            else:
-                logger.info('[活动战役] 已在活动页面')
-                return True
-        if self._bridge_goto_event('event'):
+        # 主线章节（16-4）的顶栏会命中 EVENT_CHECK。心跳已是主线地图时
+        # 不能当成活动页去点 Aside_switch（Nyan 2026-12-08 08:48）。
+        on_main = self._bridge_on_main_chapter()
+        if on_main:
+            logger.info(f'[活动战役] 心跳在{self._bridge_main_chapter_label()}，从章节右侧入口进活动')
+        else:
+            current = self.ui_get_current_page()
+            if current == page_event or self.appear(EVENT_CHECK, offset=(20, 20)):
+                if self.appear(WAR_ARCHIVES_CAMPAIGN_CHECK, offset=(20, 20)):
+                    logger.info('[活动战役] 在作战档案')
+                    self.ui_goto_main()
+                else:
+                    logger.info('[活动战役] 已在活动页面')
+                    return True
+        # 人已在主线章节时，goto_level 的 already_there 只是活动图标志，
+        # 不能当成已经打开活动。
+        if not on_main and self._bridge_goto_event('event'):
+            return True
+        if on_main:
+            self.ui_goto(page_event)
+            if self._bridge_on_main_chapter():
+                logger.info('[活动战役] 仍在主线章节，活动入口未打开')
+                raise CampaignNameError
             return True
         self.ui_goto(page_campaign_menu)
         if self.appear(EVENT_CHECK, offset=(20, 20)):
@@ -284,15 +299,26 @@ class CampaignEvent(CampaignStatus):
             out: page_sp
         """
         # 已在 page_sp，跳过活动检查。
-        current = self.ui_get_current_page()
-        if current == page_sp or self.appear(SP_CHECK, offset=(20, 20)):
-            if self.appear(WAR_ARCHIVES_CAMPAIGN_CHECK, offset=(20, 20)):
-                logger.info('[活动战役] 在作战档案')
-                self.ui_goto_main()
-            else:
-                logger.info('[活动战役] 已在SP页面')
-                return True
-        if self._bridge_goto_event('sp'):
+        # 主线章节同样会命中 SP_CHECK。心跳是主线地图时走章节右侧入口。
+        on_main = self._bridge_on_main_chapter()
+        if on_main:
+            logger.info(f'[活动战役] 心跳在{self._bridge_main_chapter_label()}，从章节右侧入口进SP')
+        else:
+            current = self.ui_get_current_page()
+            if current == page_sp or self.appear(SP_CHECK, offset=(20, 20)):
+                if self.appear(WAR_ARCHIVES_CAMPAIGN_CHECK, offset=(20, 20)):
+                    logger.info('[活动战役] 在作战档案')
+                    self.ui_goto_main()
+                else:
+                    logger.info('[活动战役] 已在SP页面')
+                    return True
+        if not on_main and self._bridge_goto_event('sp'):
+            return True
+        if on_main:
+            self.ui_goto(page_sp)
+            if self._bridge_on_main_chapter():
+                logger.info('[活动战役] 仍在主线章节，SP入口未打开')
+                raise CampaignNameError
             return True
         self.ui_goto(page_campaign_menu)
         if self.appear(SP_CHECK, offset=(20, 20)):
@@ -348,13 +374,20 @@ class CampaignEvent(CampaignStatus):
         elif (self.config.Campaign_Event == 'coalition_20261124' and self.is_in_main()
               and self.appear_then_click(VERITAS_MAIN_ENTRANCE, offset=(20, 20), interval=2)):
             self.ui_goto(page, skip_first_screenshot=False)
+            self._stop_if_coalition_nav_gave_up()
             return True
         else:
             self.ui_goto(page_campaign_menu)
             # 检查活动是否可用
             if self.is_event_entrance_available():
                 self.ui_goto(page)
+                self._stop_if_coalition_nav_gave_up()
                 return True
+
+    def _stop_if_coalition_nav_gave_up(self):
+        """章节活动入口连点仍未进联动时只记一笔，由 run() 推迟任务。"""
+        if getattr(self, '_ui_coalition_nav_gave_up', False):
+            logger.warning('[活动战役] 没有进入联动页面')
 
     def disable_raid_on_event(self):
         """进入活动时禁用突袭（或联动）任务，防止用户忘记在突袭结束后手动禁用。

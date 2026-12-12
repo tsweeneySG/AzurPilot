@@ -11,6 +11,7 @@ import numpy as np
 from module.api.stock_exchange_history import ActionHistory, history_point
 from module.ocr.ocr import Ocr
 from module.os_handler.action_point import ActionPointHandler
+from module.persistence.database import close_all
 from module.scheduler.store import ProgramStore
 
 
@@ -102,6 +103,38 @@ class EmptyInventoryTests(unittest.TestCase):
                     'SELECT month,total,uploaded FROM samples').fetchone())
             finally:
                 journal.close()
+                # Windows keeps azurpilot.db locked until the reused connection closes.
+                close_all(root / 'config')
+
+
+class EmptyBoxConfirmTests(unittest.TestCase):
+    def test_confirm_without_ap_gain_skips_the_active_box(self):
+        handler = ActionPointHandler.__new__(ActionPointHandler)
+        handler._action_point_current = 78
+        handler._action_point_box = [11806, 1, 9, 0]
+        clicks = []
+
+        def appear_then_click(*_args, **_kwargs):
+            clicks.append(1)
+            return len(clicks) == 1
+
+        handler.appear_then_click = appear_then_click
+        handler.interval_clear = Mock()
+        handler.handle_popup_confirm = Mock(return_value=False)
+        handler.device = SimpleNamespace(sleep=Mock(), click_record_remove=Mock())
+        handler.action_point_get_active_button = Mock(return_value=1)
+
+        def safe_get():
+            # 提示条挡住箱格时，全量 OCR 会把仍有库存的箱子读成 0。
+            handler._action_point_current = 78
+            handler._action_point_box = [11806, 0, 0, 0]
+
+        handler.action_point_safe_get = safe_get
+        handler.loop = lambda: range(4)
+        handler.action_point_use()
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(handler._action_point_box, [11806, 0, 9, 0])
+        handler.device.click_record_remove.assert_called()
 
 
 if __name__ == '__main__':

@@ -119,7 +119,21 @@ class TestUiGotoStaleFrame(unittest.TestCase):
             return button is EVENT_CHECK
 
         ui.appear = appear
+        ui._bridge_on_main_chapter = lambda: False
         self.assertEqual(ui._reject_stale_bridge_campaign(page_campaign), page_event)
+
+    def test_reject_keeps_main_chapter_when_event_check_matches(self):
+        """16-4 顶栏命中 EVENT_CHECK 时仍信主线心跳，不改判成活动。"""
+        from module.ui.assets import EVENT_CHECK
+
+        ui = self._ui()
+
+        def appear(button, **kwargs):
+            return button is EVENT_CHECK
+
+        ui.appear = appear
+        ui._bridge_on_main_chapter = lambda: True
+        self.assertEqual(ui._reject_stale_bridge_campaign(page_campaign), page_campaign)
 
     def test_reject_stale_bridge_campaign_menu(self):
         from module.ui.assets import CAMPAIGN_MENU_CHECK
@@ -245,6 +259,88 @@ class TestUiGotoStaleFrame(unittest.TestCase):
             self.assertTrue(ui._ui_click_toward_parent(page_settings))
         self.assertFalse(ui._ui_click_toward_parent(page_settings))
         self.assertEqual(len(clicks), 3)
+
+    def test_coalition_from_chapter_clicks_event_then_gives_up(self):
+        """9.3.400 章节列表不要退回出击菜单；活动入口连点 3 次后放弃。"""
+        from module.ui.assets import CAMPAIGN_GOTO_EVENT
+
+        ui = self._ui()
+        clicks = []
+
+        class Device:
+            def click(self, button):
+                clicks.append(button)
+
+        class Timer:
+            def reached(self):
+                return True
+
+            def reset(self):
+                return None
+
+        ui.device = Device()
+        ui.get_interval_timer = lambda *args, **kwargs: Timer()
+        ui.ui_button_interval_reset = lambda *args, **kwargs: None
+        self.assertFalse(ui._ui_click_coalition_from_chapter(
+            page_coalition_veritas, page_campaign_menu))
+        self.assertFalse(ui._ui_click_coalition_from_chapter(page_main, page_campaign))
+        for _ in range(3):
+            self.assertTrue(ui._ui_click_coalition_from_chapter(
+                page_coalition_veritas, page_campaign))
+        self.assertEqual(
+            ui._ui_click_coalition_from_chapter(page_coalition_veritas, page_campaign),
+            'give_up',
+        )
+        self.assertTrue(ui._ui_coalition_nav_gave_up)
+        self.assertEqual(clicks, [CAMPAIGN_GOTO_EVENT, CAMPAIGN_GOTO_EVENT, CAMPAIGN_GOTO_EVENT])
+
+    def test_event_from_main_chapter_clicks_side_entrance(self):
+        """活动目标在主线章节上点右侧入口，而不是出击菜单横幅。"""
+        from module.ui.assets import CAMPAIGN_GOTO_EVENT
+        from module.ui.page import page_event
+
+        ui = self._ui()
+        clicks = []
+
+        class Device:
+            def click(self, button):
+                clicks.append(button)
+
+        class Timer:
+            def reached(self):
+                return True
+
+            def reset(self):
+                return None
+
+        ui.device = Device()
+        ui.get_interval_timer = lambda *args, **kwargs: Timer()
+        ui.ui_button_interval_reset = lambda *args, **kwargs: None
+        ui._bridge_on_main_chapter = lambda: False
+        self.assertFalse(ui._ui_click_coalition_from_chapter(page_event, page_campaign))
+        ui._bridge_on_main_chapter = lambda: True
+        self.assertTrue(ui._ui_click_coalition_from_chapter(page_event, page_campaign))
+        self.assertEqual(clicks, [CAMPAIGN_GOTO_EVENT])
+
+    def test_event_aside_stops_on_main_chapter(self):
+        from module.campaign.campaign_ui import ASIDE_SWITCH_20241219, MODE_SWITCH_1
+        from module.exception import CampaignNameError
+
+        class OnChapter:
+            def _bridge_main_chapter_label(self):
+                return '主线地图 16 (map 16)'
+
+        with self.assertRaises(CampaignNameError):
+            ASIDE_SWITCH_20241219.handle_additional(OnChapter())
+
+        class MainCampaign:
+            def appear(self, *args, **kwargs):
+                return False
+
+            def _bridge_main_chapter_label(self):
+                raise AssertionError('main mode switch must not use the event veto')
+
+        self.assertIsNone(MODE_SWITCH_1.handle_additional(MainCampaign()))
 
     def test_click_toward_parent_skips_goto_main_on_home(self):
         from module.ui.assets import MAIN_GOTO_CAMPAIGN
@@ -613,6 +709,149 @@ class TestUiGotoStaleFrame(unittest.TestCase):
         ui._ui_main_goto_capped = True
         self.assertTrue(ui._ui_click_toward_parent(page_event, via_bridge=True))
         self.assertEqual(clicks, [BACK_ARROW])
+
+    def test_event_chapter_home_falls_back_to_back(self):
+        from module.ui.assets import BACK_ARROW, GOTO_MAIN
+        from module.ui.page import Page, page_event, page_main
+
+        ui = self._ui()
+        clicks = []
+
+        class Device:
+            def click(self, button):
+                clicks.append(button)
+
+        class Timer:
+            def reached(self):
+                return True
+
+            def reset(self):
+                return None
+
+        Page.init_connection(page_main)
+        page_event.parent = page_main
+        ui.device = Device()
+        ui.appear = lambda *args, **kwargs: False
+        ui._ui_home_chrome_visible = lambda *args, **kwargs: False
+        ui._ui_skip_home_click = lambda *args, **kwargs: False
+        ui.get_interval_timer = lambda *args, **kwargs: Timer()
+        ui.ui_button_interval_reset = lambda *args, **kwargs: None
+        ui._ui_goto_scene_pending = False
+        ui._ui_main_goto_capped = False
+        ui._ui_event_home_clicks = 0
+        self.assertTrue(ui._ui_click_toward_parent(page_event, via_bridge=True))
+        self.assertEqual(clicks, [GOTO_MAIN])
+        self.assertEqual(ui._ui_event_home_clicks, 1)
+        ui._ui_event_home_clicks = 2
+        self.assertTrue(ui._ui_click_toward_parent(page_event, via_bridge=True))
+        self.assertEqual(clicks, [GOTO_MAIN, BACK_ARROW])
+
+    def test_sp_chapter_home_shares_event_fallback(self):
+        from module.ui.assets import BACK_ARROW, GOTO_MAIN
+        from module.ui.page import Page, page_main, page_sp
+
+        ui = self._ui()
+        clicks = []
+        seen = []
+
+        class Device:
+            def click(self, button):
+                clicks.append(button)
+
+        class Timer:
+            def reached(self):
+                return True
+
+            def reset(self):
+                return None
+
+        Page.init_connection(page_main)
+        page_sp.parent = page_main
+        ui.device = Device()
+        ui.appear = lambda button, *args, **kwargs: seen.append(button) or False
+        ui._ui_home_chrome_visible = lambda *args, **kwargs: False
+        ui._ui_skip_home_click = lambda *args, **kwargs: False
+        ui.get_interval_timer = lambda *args, **kwargs: Timer()
+        ui.ui_button_interval_reset = lambda *args, **kwargs: None
+        ui._ui_goto_scene_pending = False
+        ui._ui_main_goto_capped = False
+        ui._ui_event_home_clicks = 2
+        self.assertTrue(ui._ui_click_toward_parent(page_sp, via_bridge=False))
+        self.assertEqual(clicks, [BACK_ARROW])
+        self.assertIn(BACK_ARROW, seen)
+
+    def test_event_chapter_back_aims_at_glyph(self):
+        from module.ui.assets import BACK_ARROW
+        from module.ui.page import Page, page_event, page_main
+
+        ui = self._ui()
+        boxes = []
+
+        class Device:
+            def click(self, button):
+                boxes.append(tuple(button.button))
+
+        class Timer:
+            def reached(self):
+                return True
+
+            def reset(self):
+                return None
+
+        Page.init_connection(page_main)
+        page_event.parent = page_main
+        ui.device = Device()
+        ui.appear = lambda *args, **kwargs: False
+        ui._ui_home_chrome_visible = lambda *args, **kwargs: False
+        ui._ui_skip_home_click = lambda *args, **kwargs: False
+        ui.get_interval_timer = lambda *args, **kwargs: Timer()
+        ui.ui_button_interval_reset = lambda *args, **kwargs: None
+        ui._ui_goto_scene_pending = False
+        ui._ui_main_goto_capped = False
+        ui._ui_event_home_clicks = 2
+        BACK_ARROW.clear_offset()
+        try:
+            self.assertTrue(ui._ui_click_toward_parent(page_event, via_bridge=True))
+            # 模板 (33,44,47,64) 的中心是 (40,54)，点击收在箭头上。
+            self.assertEqual(boxes, [(39, 53, 41, 54)])
+            self.assertIsNone(BACK_ARROW._button_offset)
+        finally:
+            BACK_ARROW.clear_offset()
+
+    def test_event_bulletin_mark_is_cyan_not_map_red(self):
+        import numpy as np
+
+        from module.ui.page import EVENT_BULLETIN_MARK
+
+        x1, y1, x2, y2 = EVENT_BULLETIN_MARK.area
+        image = np.zeros((80, 40, 3), dtype=np.uint8)
+        image[y1:y2, x1:x2] = (56, 152, 187)
+        self.assertTrue(EVENT_BULLETIN_MARK.appear_on(image, threshold=30))
+        image[y1:y2, x1:x2] = (67, 79, 107)
+        self.assertFalse(EVENT_BULLETIN_MARK.appear_on(image, threshold=30))
+
+    def test_event_list_page_uses_bulletin_mark(self):
+        from module.ui.page import EVENT_BULLETIN_MARK, page_event_list
+
+        ui = self._ui()
+        seen = []
+
+        def appear(button, *args, **kwargs):
+            seen.append(button)
+            return button is EVENT_BULLETIN_MARK
+
+        ui.appear = appear
+        ui.config = type('C', (), {'SERVER': 'en'})()
+        self.assertTrue(ui.ui_page_appear(page_event_list))
+        self.assertIn(EVENT_BULLETIN_MARK, seen)
+
+    def test_event_bulletin_exits_with_back(self):
+        from module.ui.assets import GOTO_MAIN
+        from module.ui.page import EVENT_BULLETIN_BACK, page_event_list, page_main
+
+        self.assertIs(page_event_list.links[page_main], EVENT_BULLETIN_BACK)
+        self.assertNotEqual(page_event_list.links[page_main], GOTO_MAIN)
+        self.assertEqual(EVENT_BULLETIN_BACK.button, (11, 40, 16, 50))
 
     def test_ensure_campaign_ui_tries_chapter_enter(self):
         import inspect

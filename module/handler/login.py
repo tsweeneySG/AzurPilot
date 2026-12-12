@@ -52,7 +52,7 @@ from module.handler.assets import *
 from module.logger import logger
 from module.map.assets import *
 from module.ui.assets import *
-from module.ui.page import page_campaign_menu
+from module.ui.page import EVENT_BULLETIN_BACK, page_campaign_menu
 from module.ui.ui import UI
 
 
@@ -171,7 +171,8 @@ class LoginHandler(UI):
             if self.appear_then_click(LOGIN_ANNOUNCE_2, offset=(30, 30), interval=5):
                 continue
             if self.appear(EVENT_LIST_CHECK, offset=(30, 30), interval=5):
-                self.device.click(BACK_ARROW)
+                # 公告 Back 在箭头上方。BACK_ARROW 下沿会点到空白。
+                self.device.click(EVENT_BULLETIN_BACK)
                 continue
             # 上游在这里插入新的登录遮挡；具体弹窗放在 _dismiss_login_covers。
             if self._dismiss_login_covers():
@@ -222,6 +223,10 @@ class LoginHandler(UI):
             bool: 本帧是否点掉了一个遮挡。
         """
         if self.handle_emulator_ad():
+            return True
+        # 9.3.400 标题画面上的游戏内宣传（Critters DOWNLOAD）。X 和模拟器广告同位置，
+        # 但图案不同，模拟器模板只有约 0.58，关不掉，登录键会一直点在弹窗上。
+        if self.handle_login_promo():
             return True
         if self.appear_then_click(MAINTENANCE_ANNOUNCE, offset=(30, 30), interval=5):
             return True
@@ -281,6 +286,37 @@ class LoginHandler(UI):
         area = (x1 + sx, y1 + sy, x2 + sx, y2 + sy)
         logger.info(f'[登录] 检测到模拟器广告（相似度 {similarity:.2f}），点击关闭')
         self.device.click(Button(area=area, color=(), button=area, name='EMULATOR_AD_CLOSE'))
+        timer.reset()
+        return True
+
+    def handle_login_promo(self, interval=3):
+        """关闭标题画面上的游戏内宣传弹窗。
+
+        9.3.400 起登录页会盖一层带 DOWNLOAD 的宣传，右上角 X 在 (1092, 81)。
+        它和 MuMu 广告的 X 同位置但不是同一张图，模拟器模板对不上。
+        弹窗还在时 PRESS TO START 仍能匹配，连点登录键不会进游戏，
+        等到卡死阈值就重启（2026-12-03 六个账号，约一半错误截图都是这层）。
+
+        Args:
+            interval (int | float): 两次点击的最短间隔（秒）。
+
+        Returns:
+            bool: 是否点击了关闭。
+        """
+        timer = self.get_interval_timer(TEMPLATE_LOGIN_PROMO_CLOSE, interval=interval)
+        if not timer.reached():
+            return False
+        image = self.image_crop(self.EMULATOR_AD_SEARCH_AREA, copy=False)
+        # 同一 X 在各服错误截图上 ≥0.9，主线章节画面最高约 0.34
+        similarity, button = TEMPLATE_LOGIN_PROMO_CLOSE.match_result(image)
+        if similarity < 0.85:
+            return False
+
+        sx, sy = self.EMULATOR_AD_SEARCH_AREA[:2]
+        x1, y1, x2, y2 = button.area
+        area = (x1 + sx, y1 + sy, x2 + sx, y2 + sy)
+        logger.info(f'[登录] 检测到登录宣传（相似度 {similarity:.2f}），点击关闭')
+        self.device.click(Button(area=area, color=(), button=area, name='LOGIN_PROMO_CLOSE'))
         timer.reset()
         return True
 

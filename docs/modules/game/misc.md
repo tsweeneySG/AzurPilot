@@ -102,7 +102,7 @@ module/
 
 ### 每日任务（module/daily）
 
-`Daily(Combat)` 按页签轮询每日出击（`daily_current` 1~7）：检测活跃状态与剩余次数（`OCR_REMAIN`），按 `Daily_*` 配置选择关卡与舰队后进入 `combat()`。限时出现「紧急模块开发」入口时（`ENTRANCE_EMERGENCY_MODULE_DEVELOPMENT`），切换到另一套关卡/舰队映射表。每打完一关就退出重进战役菜单重置页签顺序（顺序会乱，因此任务不能停留在 `page_daily`）；破交作战需 `Daily_UseDailySkip`，否则跳过。
+`Daily(Combat)` 在 `Daily_UseDailySkip` 且 Sweeney 桥接通时，用 `daily_quick_plan` / `daily_quick_battle` 直接发 `GAME.DAILY_LEVEL_QUICK_BATTLE`（协议 40007，`cnt` 为剩余次数），不再靠轮播亮度、入口模板和 `DAILY_SKIP` 裁图。关卡序号与游戏 `displayStageList` 相同：已解锁优先、等级高的在前、同等级取较小关卡 id。`first` / `second` / `third` 对应该序号，等级不够时不改打更低一档。服务器未把该关记入 `quickStages` 时才退回轮播；桥接仍显示剩余次数时，中心卡片偏暗也不跳过。限时兵装训练（801）在开放期内破交作战是第 6 格且没有空白格。全部可快速完成的每日都确认扣次后，调度到下一次服务器日更；有未确认或未解锁快速的关卡时仍半日补跑。计划 RPC 失败或关闭快速完成时，仍按页签轮询（`daily_current` 1~7，`OCR_REMAIN`，进入 `combat()`）。每打完一关就退出重进战役菜单重置页签顺序（顺序会乱，因此任务不能停留在 `page_daily`）；破交作战需 `Daily_UseDailySkip`，否则跳过。
 
 ### 限界挑战（module/limit_challenge）
 

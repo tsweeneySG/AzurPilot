@@ -421,6 +421,20 @@ def get_task_remains(config, timeout: float = 10.0) -> Optional[dict]:
     return send_verb(config, 'get_task_remains', timeout=timeout)
 
 
+def daily_quick_plan(config, items, timeout: float = 10.0) -> Optional[dict]:
+    """Which configured dailies are open, and whether skip is unlocked."""
+    return send_verb(config, 'daily_quick_plan', {'items': list(items or [])}, timeout=timeout)
+
+
+def daily_quick_battle(config, daily_level_id, stage_id, cnt, timeout: float = 15.0) -> Optional[dict]:
+    """One GAME.DAILY_LEVEL_QUICK_BATTLE. cnt is the remaining attempts."""
+    return send_verb(config, 'daily_quick_battle', {
+        'daily_level_id': int(daily_level_id),
+        'stage_id': int(stage_id),
+        'cnt': int(cnt),
+    }, timeout=timeout)
+
+
 def get_shop_items(config, kind: str = 'merit', timeout: float = 10.0) -> Optional[dict]:
     """
     kind: merit | guild | medal | street | core

@@ -156,6 +156,61 @@ OVERLAY_TO_PAGE = {
 }
 
 
+def level_is_main_chapter(level) -> bool:
+    """章节列表是主线（16-4 那种），不是活动图。
+
+    出击菜单 entrance、海图、作战档案都不是。地图 type 1/2 或标题全是数字
+    （「16」）优先于 activity：isActivity() 对 Map.EVENT 也返回 true。
+    旧心跳没有地图号时，activity 明确为 false 的章节列表按主线处理。
+    """
+    if not isinstance(level, dict):
+        return False
+    if level.get('in_map') or level.get('entrance') or level.get('archives'):
+        return False
+    map_type = level.get('map_type')
+    try:
+        map_type = int(map_type)
+    except (TypeError, ValueError):
+        map_type = None
+    if map_type in (1, 2):
+        return True
+    title = level.get('map_title')
+    if isinstance(title, str) and title.isdigit():
+        return True
+    if level.get('activity') and not level.get('remaster'):
+        return False
+    return level.get('activity') is False and level.get('entrance') is False
+
+
+def main_chapter_label(level) -> str:
+    """日志用的主线地图名。没有地图号时只说是主线章节列表。"""
+    if not isinstance(level, dict):
+        return '主线章节列表'
+    title = str(level.get('map_title') or '').strip()
+    map_id = level.get('map_id')
+    if title and map_id not in (None, ''):
+        return f'主线地图 {title} (map {map_id})'
+    if title:
+        return f'主线地图 {title}'
+    if map_id not in (None, ''):
+        return f'主线地图 {map_id}'
+    return '主线章节列表'
+
+
+def read_level_from_config(config):
+    """心跳里的 level 字典。桥未开或过期时返回 None。"""
+    if not bool(getattr(config, 'Optimization_SweeneyBridge', False)):
+        return None
+    try:
+        state = GameState.from_config(config).read()
+    except Exception:
+        return None
+    if not isinstance(state, dict):
+        return None
+    level = state.get('level')
+    return level if isinstance(level, dict) else None
+
+
 def _level_page_from_state(state: dict) -> Optional[str]:
     """SCENE.LEVEL is sortie hub, main/event chapter list, or in-map."""
     scene = state.get('scene_key') or state.get('scene')
@@ -177,6 +232,9 @@ def _level_page_from_state(state: dict) -> Optional[str]:
         return 'page_archives'
     if level.get('entrance'):
         return 'page_campaign_menu'
+    # 主线章节（16）和活动列表共用 LEVEL。地图号优先于 activity。
+    if level_is_main_chapter(level):
+        return 'page_campaign'
     if level.get('activity') and not level.get('remaster'):
         return 'page_event'
     if level.get('entrance') is False:

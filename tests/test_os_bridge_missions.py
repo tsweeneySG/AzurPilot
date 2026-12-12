@@ -231,6 +231,68 @@ class TestOsMissionHandshake(unittest.TestCase):
             om.os_accept_daily = orig
             om.bridge_enabled = orig_en
 
+    def test_accept_waits_until_task_is_ongoing(self):
+        from module.alas_bridge import os_missions as om
+
+        class Cfg:
+            Optimization_SweeneyBridge = True
+
+        snaps = [
+            {'loaded': True, 'doing': []},
+            {'loaded': True, 'doing': [{'id': 12, 'state': 1, 'following_entrance': 2}]},
+        ]
+        orig_accept = om.os_accept_daily
+        orig_get = om.get_os_missions
+        orig_en = om.bridge_enabled
+        orig_sleep = om.time.sleep
+        om.bridge_enabled = lambda config: True
+        om.os_accept_daily = lambda *a, **k: {'sent': [12]}
+        om.get_os_missions = lambda *a, **k: snaps.pop(0)
+        om.time.sleep = lambda *a, **k: None
+        try:
+            self.assertIs(run_os_accept_daily(Cfg(), timeout=2.0), True)
+            self.assertEqual(snaps, [])
+        finally:
+            om.os_accept_daily = orig_accept
+            om.get_os_missions = orig_get
+            om.bridge_enabled = orig_en
+            om.time.sleep = orig_sleep
+
+    def test_accept_that_never_lands_falls_back(self):
+        from module.alas_bridge import os_missions as om
+
+        class Cfg:
+            Optimization_SweeneyBridge = True
+
+        orig_accept = om.os_accept_daily
+        orig_get = om.get_os_missions
+        orig_en = om.bridge_enabled
+        om.bridge_enabled = lambda config: True
+        om.os_accept_daily = lambda *a, **k: {'sent': [12]}
+        om.get_os_missions = lambda *a, **k: {'loaded': True, 'doing': []}
+        try:
+            self.assertIsNone(run_os_accept_daily(Cfg(), timeout=0))
+        finally:
+            om.os_accept_daily = orig_accept
+            om.get_os_missions = orig_get
+            om.bridge_enabled = orig_en
+
+    def test_unroutable_ongoing_falls_back(self):
+        from module.alas_bridge import os_missions as om
+
+        class Cfg:
+            Optimization_SweeneyBridge = True
+
+        orig = om.get_os_missions
+        om.get_os_missions = lambda config, timeout=12.0: {
+            'loaded': True,
+            'doing': [{'id': 9, 'state': 1, 'type': 0}],
+        }
+        try:
+            self.assertIsNone(run_os_mission_handshake(Cfg()))
+        finally:
+            om.get_os_missions = orig
+
     def test_bridge_off_is_none(self):
         class Cfg:
             Optimization_SweeneyBridge = False
